@@ -10,7 +10,7 @@ Este repositorio contiene el encargo de tres evaluaciones:
 |---|---|---|
 | **EP1** | Identidad con MSAL, validación de JWT en el backend, API Gateway, despliegue en EC2 | [docs/00](docs/00-PASO-A-PASO.md) |
 | **EP2/EP3** | RabbitMQ: clúster de dos nodos, colas, exchanges, DLQ, ACK manual, políticas y microservicio administrador | [docs/06](docs/06-DEFENSA-EP2.md) |
-| **EP5** | Kafka: tres brokers, DTO tipados, consumer groups, DLT, retención y microservicio administrador | [docs/07](docs/07-DEFENSA-EP5.md) |
+| **EP5** | Kafka: tres brokers, DTO tipados, consumer groups, DLT, retención y microservicio administrador | [docs/07](docs/07-DEFENSA-EP5.md) · [informe](docs/INFORME-EP5.md) |
 
 ---
 

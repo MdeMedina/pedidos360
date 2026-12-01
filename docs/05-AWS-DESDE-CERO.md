@@ -48,18 +48,35 @@ dos últimos referencian al primero.
 > privado.
 
 ### `sg-pedidos360-mq`
-| Tipo | Puerto | Origen |
-|---|---|---|
-| SSH | 22 | My IP |
-| Custom TCP | 5672 | `sg-pedidos360-apps` |
-| Custom TCP | 15672 | My IP |
+
+El clúster son **dos nodos**, así que son dos puertos AMQP y dos consolas.
+
+| Tipo | Puerto | Origen | Para qué |
+|---|---|---|---|
+| SSH | 22 | My IP | |
+| Custom TCP | 5672 | `sg-pedidos360-apps` | AMQP de `rabbit1` |
+| Custom TCP | 5673 | `sg-pedidos360-apps` | AMQP de `rabbit2` |
+| Custom TCP | 15672 | My IP | consola de `rabbit1` |
+| Custom TCP | 15673 | My IP | consola de `rabbit2` |
+
+> Sin el 5673 no hay failover: los microservicios conocen los dos nodos, pero si
+> el segundo está filtrado no tienen a dónde ir cuando cae el primero.
 
 ### `sg-pedidos360-kafka`
-| Tipo | Puerto | Origen |
-|---|---|---|
-| SSH | 22 | My IP |
-| Custom TCP | 9092 | `sg-pedidos360-apps` |
-| Custom TCP | 8090 | My IP |
+
+El clúster son **tres brokers**, cada uno con su puerto externo.
+
+| Tipo | Puerto | Origen | Para qué |
+|---|---|---|---|
+| SSH | 22 | My IP | |
+| Custom TCP | 9092 | `sg-pedidos360-apps` | broker 1 |
+| Custom TCP | 9093 | `sg-pedidos360-apps` | broker 2 |
+| Custom TCP | 9094 | `sg-pedidos360-apps` | broker 3 |
+| Custom TCP | 8090 | My IP | Kafka UI |
+
+> Los tres hacen falta aunque el `bootstrap-servers` apunte solo a uno: el
+> cliente pregunta al primero quién lidera cada partición y después habla
+> **directamente** con ese broker.
 
 > En 5672 y 9092 el origen es **otro security group**, no un CIDR: si la IP de
 > `ec2-apps` cambia, la regla sigue valiendo. Y nunca `0.0.0.0/0` ahí: ni AMQP ni
@@ -83,7 +100,7 @@ EC2 → **Launch instances**. Mismos valores salvo lo indicado:
 | `ec2-mq` | t3.small | `sg-pedidos360-mq` | 10 GiB |
 | `ec2-kafka` | **t3.medium** | `sg-pedidos360-kafka` | 20 GiB |
 
-> **t3.micro no sirve.** Siete JVM en `ec2-apps` y Kafka+ZooKeeper en `ec2-kafka`
+> **t3.micro no sirve.** Ocho JVM en `ec2-apps` y Kafka+ZooKeeper en `ec2-kafka`
 > no caben en 1 GB: los contenedores mueren con `OOMKilled` minutos después, y
 > el `docker compose up` aparenta haber funcionado.
 
@@ -147,8 +164,11 @@ ssh -i ~/<clave>.pem ec2-user@<IP_KAFKA>
 ```
 
 ```bash
+# Un sed por broker: cada uno anuncia su propio puerto.
 sed -i "s|EXTERNAL://localhost:9092|EXTERNAL://<H>:9092|" compose.yml
-grep ADVERTISED compose.yml                 # confirma el cambio
+sed -i "s|EXTERNAL://localhost:9093|EXTERNAL://<H>:9093|" compose.yml
+sed -i "s|EXTERNAL://localhost:9094|EXTERNAL://<H>:9094|" compose.yml
+grep ADVERTISED compose.yml                 # las tres con la IP privada
 docker network create pedidos360-net 2>/dev/null
 docker compose -f compose.yml up -d
 ```
@@ -160,7 +180,7 @@ docker compose -f compose.yml up -d
 ### C.3 · `ec2-apps`
 
 ```bash
-./scripts/package-for-ec2.sh                # genera el .tgz con los 7 jars
+./scripts/package-for-ec2.sh                # genera el .tgz con los 8 jars
 scp -i ~/<clave>.pem pedidos360/dist-ec2/pedidos360-apps.tgz ec2-user@<F>:~/
 ssh -i ~/<clave>.pem ec2-user@<F>
 ```
@@ -178,17 +198,17 @@ PEDIDOS360_ISSUER_URI=https://login.microsoftonline.com/41f0982b-bfd4-40ea-8b24-
 PEDIDOS360_AUDIENCES=api://pedidos360-api,1e8d01fa-bd60-4403-ae34-4288007ed4dd
 PEDIDOS360_JWK_SET_URI=https://login.microsoftonline.com/41f0982b-bfd4-40ea-8b24-cd683cd0f362/discovery/v2.0/keys
 PEDIDOS360_CORS_ENABLED=false
-RABBITMQ_HOST=<G>
+RABBITMQ_ADDRESSES=<G>:5672,<G>:5673
 RABBITMQ_USER=pedidos360
 RABBITMQ_PASSWORD=pedidos360
-KAFKA_BOOTSTRAP=<H>:9092
+KAFKA_BOOTSTRAP=<H>:9092,<H>:9093,<H>:9094
 PEDIDOS360_RABBIT_ENABLED=true
 PEDIDOS360_KAFKA_ENABLED=true
 ```
 
 ```bash
 docker compose --env-file .env up -d --build
-docker compose ps                           # los 7 en (healthy)
+docker compose ps                           # los 8 en (healthy)
 ```
 
 > **`PEDIDOS360_CORS_ENABLED=false` es obligatorio.** Detrás del gateway, si la
@@ -361,7 +381,7 @@ B  □ 3 instancias con user data · .pedidos360-ready existe en las tres
    □ IP elástica en ec2-apps → F
    □ IP privadas anotadas → G, H
 C  □ ec2-mq (healthy) · consola 15672 accesible
-   □ ec2-kafka con advertised listener en IP privada · (healthy)
+   □ ec2-kafka: los TRES brokers con advertised listener en IP privada · (healthy)
    □ ec2-apps: .env completo · 7 contenedores (healthy)
    □ curl http://<F>:8080/api/orders → 401
 D  □ HTTP API, stage $default con auto-deploy → I

@@ -152,7 +152,7 @@ public class KafkaAdminService {
 
         log.info("Topico creado: {} ({} particiones, replicacion {}, configs {})",
                 request.nombre(), request.particiones(), request.replicacion(), request.configuraciones());
-        return describirTopico(request.nombre());
+        return describirTrasMutacion(request.nombre());
     }
 
     /**
@@ -209,7 +209,7 @@ public class KafkaAdminService {
 
         log.info("Topico {} ampliado de {} a {} particiones",
                 nombre, actual.particiones(), request.particiones());
-        return describirTopico(nombre);
+        return describirTrasMutacion(nombre);
     }
 
     public void eliminarTopico(String nombre) {
@@ -227,6 +227,40 @@ public class KafkaAdminService {
             return null;
         });
         log.info("Topico eliminado: {}", nombre);
+    }
+
+    /**
+     * Describe un topico recien creado o modificado, esperando a que la
+     * metadata se propague.
+     *
+     * createTopics() y createPartitions() vuelven cuando el CONTROLADOR acepta
+     * la orden, no cuando todos los brokers la conocen. Describir el topico en
+     * el instante siguiente puede responder UnknownTopicOrPartition, y el
+     * usuario veria un 404 despues de una creacion que si funciono.
+     *
+     * Son milisegundos en la practica; el margen es generoso para un cluster
+     * con carga.
+     */
+    private TopicoResponse describirTrasMutacion(String nombre) {
+        BusinessException ultimoFallo = null;
+        for (int intento = 1; intento <= 10; intento++) {
+            try {
+                return describirTopico(nombre);
+            } catch (BusinessException ex) {
+                if (ex.getStatus() != HttpStatus.NOT_FOUND) {
+                    throw ex;
+                }
+                ultimoFallo = ex;
+                log.debug("Metadata de {} aun no propagada (intento {}/10)", nombre, intento);
+                try {
+                    Thread.sleep(300);
+                } catch (InterruptedException interrumpido) {
+                    Thread.currentThread().interrupt();
+                    throw ex;
+                }
+            }
+        }
+        throw ultimoFallo;
     }
 
     // ------------------------------------------------------ grupos de consumo

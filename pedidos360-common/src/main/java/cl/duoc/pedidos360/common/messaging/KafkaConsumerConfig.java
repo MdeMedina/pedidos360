@@ -13,6 +13,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.slf4j.Logger;
@@ -145,7 +146,25 @@ public class KafkaConsumerConfig implements KafkaListenerConfigurer {
      * stacktrace. Nada se pierde en silencio.
      */
     private DefaultErrorHandler errorHandler(KafkaTemplate<String, Object> kafkaTemplate) {
-        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(kafkaTemplate);
+        // El nombre del Dead Letter Topic se fija EXPLICITAMENTE.
+        //
+        // Por defecto Spring Kafka usa el sufijo "-dlt" en minusculas, asi que
+        // publicaria en "orders.events-dlt" mientras KafkaTopicsConfig declara
+        // "orders.events.DLT". El resultado es peor que un nombre feo: los
+        // topicos declarados —con 30 dias de retencion, pensados para poder
+        // investigar un incidente— quedan vacios, y los que se usan de verdad
+        // se autocrean con los 7 dias del broker. Los mensajes fallidos se
+        // borrarian tres semanas antes de lo previsto.
+        //
+        // ".DLT" ademas es el sufijo que describe la guia 3.3.3.
+        DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(
+                kafkaTemplate,
+                (registro, excepcion) -> new TopicPartition(
+                        Messaging.deadLetterTopic(registro.topic()),
+                        // Misma particion que el original: conserva la
+                        // correspondencia al investigar. Si el DLT tuviera
+                        // menos particiones, Spring lo detecta y reparte.
+                        registro.partition()));
 
         ExponentialBackOffWithMaxRetries backoff = new ExponentialBackOffWithMaxRetries(3);
         backoff.setInitialInterval(1000L);

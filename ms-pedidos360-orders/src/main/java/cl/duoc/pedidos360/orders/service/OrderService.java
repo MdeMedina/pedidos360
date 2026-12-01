@@ -1,10 +1,10 @@
 package cl.duoc.pedidos360.orders.service;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import cl.duoc.pedidos360.common.events.EventEnvelope;
+import cl.duoc.pedidos360.common.events.OrderEventPayload;
 import cl.duoc.pedidos360.common.events.Messaging;
 import cl.duoc.pedidos360.common.messaging.DomainEventPublisher;
 import cl.duoc.pedidos360.common.security.CurrentUser;
@@ -177,33 +177,33 @@ public class OrderService {
     }
 
     private void publishStatusEvent(Order order, OrderStatus status, String actor, String reason) {
-        Map<String, Object> payload = new HashMap<>();
-        payload.put("orderId", order.getId());
-        payload.put("customer", order.getCustomer());
-        payload.put("status", status.name());
-        payload.put("total", order.getTotal());
-        payload.put("createdAt", order.getCreatedAt().toString());
-        payload.put("itemCount", order.getItems().stream().mapToInt(OrderItem::getQuantity).sum());
-        // Las lineas viajan dentro del evento para que reporteria pueda calcular
+        // Las lineas viajan DENTRO del evento para que reporteria pueda calcular
         // "productos mas vendidos" sin tener que llamar de vuelta a orders. Un
         // consumidor de eventos no debe depender de la disponibilidad del productor.
-        payload.put("items", order.getItems().stream()
-                .map(i -> Map.<String, Object>of(
-                        "sku", i.getSku(),
-                        "name", i.getName(),
-                        "quantity", i.getQuantity(),
-                        "subtotal", i.subtotal()))
-                .toList());
-        if (order.leadTimeMinutes() != null) {
-            payload.put("leadTimeMinutes", order.leadTimeMinutes());
-        }
-        if (reason != null) {
-            payload.put("reason", reason);
-        }
-        EventEnvelope envelope = EventEnvelope.of(status.eventType(), order.getId(), actor, payload);
+        List<OrderEventPayload.OrderLine> lineas = order.getItems().stream()
+                .map(i -> new OrderEventPayload.OrderLine(
+                        i.getSku(), i.getName(), i.getQuantity(), i.subtotal()))
+                .toList();
+
+        OrderEventPayload payload = new OrderEventPayload(
+                order.getId(),
+                order.getCustomer(),
+                status.name(),
+                order.getTotal(),
+                order.getItems().stream().mapToInt(OrderItem::getQuantity).sum(),
+                order.getCreatedAt(),
+                lineas,
+                order.leadTimeMinutes(),
+                reason);
+
+        EventEnvelope<OrderEventPayload> envelope =
+                EventEnvelope.of(status.eventType(), order.getId(), actor, payload);
+
         // Mismo evento a dos topicos con proposito distinto:
         //   orders.events  -> lo consume reporteria para calcular KPIs
         //   audit.timeline -> lo consume auditoria para el "quien/que/cuando"
+        // La clave es el id del pedido: garantiza que todos los eventos de un
+        // mismo pedido caigan en la misma particion y se lean en orden.
         publisher.publishEvent(Messaging.TOPIC_ORDERS_EVENTS, order.getId(), envelope);
         publisher.publishEvent(Messaging.TOPIC_AUDIT_TIMELINE, order.getId(), envelope);
     }
@@ -216,7 +216,7 @@ public class OrderService {
                 "body", message,
                 "channel", "email");
         publisher.publishCommand(Messaging.RK_EMAIL_SEND,
-                EventEnvelope.of("email.send", order.getId(), actor, payload));
+                EventEnvelope.command("email.send", order.getId(), actor, payload));
     }
 
     /**
@@ -240,7 +240,7 @@ public class OrderService {
     private void publishWorkflowCommands(Order order, OrderStatus status, String actor) {
         if (status == OrderStatus.ACCEPTED) {
             publisher.publishCommand(Messaging.RK_KITCHEN_TICKET,
-                    EventEnvelope.of("kitchen.ticket", order.getId(), actor, Map.of(
+                    EventEnvelope.command("kitchen.ticket", order.getId(), actor, Map.of(
                             "orderId", order.getId(),
                             "customer", order.getCustomer(),
                             "lines", order.getItems().stream()
@@ -252,7 +252,7 @@ public class OrderService {
                             "station", "cocina-principal")));
         } else if (status == OrderStatus.DELIVERED) {
             publisher.publishCommand(Messaging.RK_INVOICE_GEN,
-                    EventEnvelope.of("invoice.gen", order.getId(), actor, Map.of(
+                    EventEnvelope.command("invoice.gen", order.getId(), actor, Map.of(
                             "orderId", order.getId(),
                             "customer", order.getCustomer(),
                             "total", order.getTotal(),

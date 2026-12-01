@@ -4,12 +4,13 @@ Solución del **Caso 0**: frontend Angular con MSAL, microservicios Spring Boot 
 JWT de Microsoft Entra ID detrás de AWS API Gateway, y mensajería asíncrona con RabbitMQ
 (comandos) y Kafka (eventos).
 
-Este repositorio contiene el encargo de dos evaluaciones:
+Este repositorio contiene el encargo de tres evaluaciones:
 
-| | Alcance |
-|---|---|
-| **EP1** | Identidad con MSAL, validación de JWT en el backend, API Gateway, despliegue en EC2 |
-| **EP3** | RabbitMQ: colas, exchanges, DLQ, ACK manual y microservicio administrador |
+| | Alcance | Guía de defensa |
+|---|---|---|
+| **EP1** | Identidad con MSAL, validación de JWT en el backend, API Gateway, despliegue en EC2 | [docs/00](docs/00-PASO-A-PASO.md) |
+| **EP2/EP3** | RabbitMQ: clúster de dos nodos, colas, exchanges, DLQ, ACK manual, políticas y microservicio administrador | [docs/06](docs/06-DEFENSA-EP2.md) |
+| **EP5** | Kafka: tres brokers, DTO tipados, consumer groups, DLT, retención y microservicio administrador | [docs/07](docs/07-DEFENSA-EP5.md) |
 
 ---
 
@@ -182,6 +183,81 @@ ese pedido existe.
 
 # Estructura
 
+
+---
+
+# Evaluación Parcial 5 — Kafka
+
+## Dónde está cada indicador de la pauta
+
+| # | Indicador | % | Dónde |
+|---|---|:-:|---|
+| 1 | Configuración completa del cliente Kafka | 12 | [`KafkaProducerConfig`](pedidos360-common/src/main/java/cl/duoc/pedidos360/common/messaging/KafkaProducerConfig.java) (batch, linger, compresión) · [`KafkaConsumerConfig`](pedidos360-common/src/main/java/cl/duoc/pedidos360/common/messaging/KafkaConsumerConfig.java) · [`KafkaTopicsConfig`](pedidos360-common/src/main/java/cl/duoc/pedidos360/common/messaging/KafkaTopicsConfig.java) |
+| 2 | Productores y consumidores con DTO tipados sobre ambos tópicos | 12 | [`OrderEventPayload`](pedidos360-common/src/main/java/cl/duoc/pedidos360/common/events/OrderEventPayload.java) · [`EventEnvelope`](pedidos360-common/src/main/java/cl/duoc/pedidos360/common/events/EventEnvelope.java) genérico |
+| 3 | Microservicio administrador de Kafka | 6 | [`ms-pedidos360-kafkaadmin`](ms-pedidos360-kafkaadmin) |
+| 4 | Productores con DTO y serializers adecuados | 14 | [`DefaultDomainEventPublisher`](pedidos360-common/src/main/java/cl/duoc/pedidos360/common/messaging/DefaultDomainEventPublisher.java) · [`OrderService`](ms-pedidos360-orders/src/main/java/cl/duoc/pedidos360/orders/service/OrderService.java) |
+| 5 | Consumidores `@KafkaListener` con la lógica separada | 14 | [`OrdersEventsListener`](ms-pedidos360-report/src/main/java/cl/duoc/pedidos360/report/consumer/OrdersEventsListener.java) → [`ReportProjector`](ms-pedidos360-report/src/main/java/cl/duoc/pedidos360/report/service/ReportProjector.java) · [`AuditTimelineListener`](ms-pedidos360-audit/src/main/java/cl/duoc/pedidos360/audit/consumer/AuditTimelineListener.java) |
+| 6 | Manejo de errores: validación, reintentos y logging | 12 | `@Valid` + `ErrorHandlingDeserializer` + backoff exponencial + DLT + MDC, todo en [`KafkaConsumerConfig`](pedidos360-common/src/main/java/cl/duoc/pedidos360/common/messaging/KafkaConsumerConfig.java) |
+| 7 | Retención, cleanup policy, particiones y replicación | 12 | [`KafkaTopicsConfig`](pedidos360-common/src/main/java/cl/duoc/pedidos360/common/messaging/KafkaTopicsConfig.java) · [`infra/kafka/compose.yml`](infra/kafka/compose.yml) |
+| 8 | Consumer groups para balanceo y resiliencia | 12 | [`Messaging`](pedidos360-common/src/main/java/cl/duoc/pedidos360/common/events/Messaging.java) `GROUP_*` · `kafka-concurrency` = nº de particiones |
+| 9 | Administrar tópicos **y grupos de consumo** | 6 | [`KafkaAdminService`](ms-pedidos360-kafkaadmin/src/main/java/cl/duoc/pedidos360/kafkaadmin/service/KafkaAdminService.java) · pantalla `/admin-topicos` |
+
+## Los dos tópicos
+
+```
+                       orders.events          3 part · RF 3 · delete · 7 días
+OrderService  ────┬──► ──────────────────────► pedidos360-report  → KPIs
+   (productor)    │
+                  │    audit.timeline         3 part · RF 3 · compact+delete · 30 días
+                  └──► ──────────────────────► pedidos360-audit   → línea de tiempo
+```
+
+Clave de partición = `orderId`: todos los eventos de un pedido caen en la misma
+partición y se consumen **en orden**. Sin ella, `OrderDelivered` podría
+procesarse antes que `OrderAccepted`.
+
+Dos **consumer groups** distintos leen los mismos mensajes sin quitárselos: cada
+uno lleva su propio offset. Si auditoría se cae una hora, al volver se pone al
+día sola y reportería ni se entera.
+
+Cada tópico tiene su **Dead Letter Topic** (`orders.events.DLT`,
+`audit.timeline.DLT`) con 30 días de retención: más que el flujo principal,
+porque son justo los mensajes que alguien va a querer investigar.
+
+## API del administrador de Kafka
+
+Base: `/api/kafkaadmin` · todos los endpoints exigen rol **Admin**.
+
+| Método | Ruta | Qué hace |
+|---|---|---|
+| `GET` | `/cluster` | Brokers, controlador y totales |
+| `GET` | `/topics` | Tópicos con particiones, réplicas y configuraciones |
+| `GET` | `/topics/{nombre}` | Detalle partición por partición, con líder e ISR |
+| `POST` | `/topics` | Crea un tópico |
+| `PATCH` | `/topics/{nombre}/config` | Cambia retención o cleanup policy sin recrearlo |
+| `PATCH` | `/topics/{nombre}/partitions` | Amplía particiones (Kafka no permite reducir) |
+| `DELETE` | `/topics/{nombre}` | Elimina un tópico que no sea del sistema |
+| `GET` | `/consumer-groups` | Grupos con su **consumer lag** por partición |
+| `GET` | `/consumer-groups/{grupo}` | Miembros y reparto de particiones |
+| `DELETE` | `/consumer-groups/{grupo}` | Elimina un grupo vacío |
+
+La topología del Caso 0 está protegida: borrar `orders.events` responde **409**.
+
+## Clúster de tres brokers
+
+[`infra/kafka/compose.yml`](infra/kafka/compose.yml) levanta ZooKeeper, tres
+brokers y Kafka UI. Con un solo broker el factor de replicación solo puede ser
+1, y con RF=1 no hay tolerancia a fallos. Con tres, RF=3 y
+`min.insync.replicas=2`: el clúster sigue aceptando escrituras con un broker
+caído y solo se detiene si caen dos.
+
+```bash
+docker compose -f infra/kafka/compose.yml up -d
+docker exec pedidos360-kafka1 kafka-topics --bootstrap-server localhost:29092 --describe
+```
+
+---
+
 ```
 pedidos360/
 ├── pedidos360-common/          Seguridad, envelope de eventos, topología AMQP y de Kafka
@@ -189,9 +265,10 @@ pedidos360/
 ├── ms-pedidos360-orders/       Pedidos, máquina de estados, coordinación de stock
 ├── ms-pedidos360-catalog/      Productos y stock
 ├── ms-pedidos360-notify/       Consumidores RabbitMQ por dominio + ACK manual   ← EP3
-├── ms-pedidos360-rabbitadmin/  Administrador de colas, exchanges y bindings      ← EP3
-├── ms-pedidos360-report/       Consumidor Kafka (KPIs, lead time)
-├── ms-pedidos360-audit/        Consumidor Kafka (timeline, solo lectura)
+├── ms-pedidos360-rabbitadmin/  Administrador de colas, exchanges y bindings      ← EP2
+├── ms-pedidos360-kafkaadmin/   Administrador de tópicos y consumer groups        ← EP5
+├── ms-pedidos360-report/       Consumidor Kafka (KPIs, lead time)                ← EP5
+├── ms-pedidos360-audit/        Consumidor Kafka (timeline, solo lectura)         ← EP5
 ├── frontend-pedidos360/        Angular 20 + MSAL, guards por rol
 ├── infra/                      compose por VM: apps · mq · kafka
 ├── scripts/                    run-local · stop-local · smoke-test · package-for-ec2
@@ -210,6 +287,7 @@ pedidos360/
 | report | 8084 | <http://localhost:8084/swagger-ui.html> |
 | audit | 8085 | <http://localhost:8085/swagger-ui.html> |
 | **rabbitadmin** | **8086** | <http://localhost:8086/swagger-ui.html> |
+| **kafkaadmin** | **8087** | <http://localhost:8087/swagger-ui.html> |
 | RabbitMQ | 15672 | <http://localhost:15672> (`pedidos360`/`pedidos360`) |
 | Kafka UI | 8090 | <http://localhost:8090> |
 

@@ -2,6 +2,8 @@ package cl.duoc.pedidos360.notify.consumer.kitchen;
 
 import java.time.Instant;
 
+import java.util.Map;
+
 import cl.duoc.pedidos360.common.events.EventEnvelope;
 import cl.duoc.pedidos360.common.events.Messaging;
 import cl.duoc.pedidos360.notify.consumer.Outbox;
@@ -35,7 +37,7 @@ public class KitchenListener {
     }
 
     @RabbitListener(queues = Messaging.Q_KITCHEN, ackMode = "MANUAL")
-    public void onKitchenTicket(EventEnvelope envelope,
+    public void onKitchenTicket(EventEnvelope<Map<String, Object>> envelope,
                                 Channel channel,
                                 @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag) {
         try {

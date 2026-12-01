@@ -1,8 +1,13 @@
 package cl.duoc.pedidos360.common.messaging;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+
 import cl.duoc.pedidos360.common.events.EventEnvelope;
 import cl.duoc.pedidos360.common.events.Messaging;
+import cl.duoc.pedidos360.common.events.OrderEventPayload;
 
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -39,20 +44,33 @@ public class DefaultDomainEventPublisher implements DomainEventPublisher {
     }
 
     @Override
-    public void publishEvent(String topic, String key, EventEnvelope envelope) {
+    public void publishEvent(String topic, String key, EventEnvelope<OrderEventPayload> envelope) {
         KafkaTemplate template = properties.isKafkaEnabled()
                 ? kafkaTemplate.getIfAvailable() : null;
         if (template == null) {
             log.info("[kafka:off] topic={} key={} type={} eventId={}", topic, key, envelope.type(), envelope.eventId());
             return;
         }
+
         // La clave es el id del pedido: garantiza orden por agregado dentro de la particion.
-        template.send(topic, key, envelope);
-        log.debug("[kafka] publicado {} en {} key={}", envelope.type(), topic, key);
+        ProducerRecord<String, Object> record = new ProducerRecord<>(topic, key, envelope);
+
+        // Guia 3.3.3, "Observabilidad y Logging Contextual": el traceId viaja en las
+        // CABECERAS, no solo dentro del cuerpo. Asi un consumidor puede ponerlo en el
+        // MDC antes de deserializar, y sigue estando disponible aunque el mensaje
+        // acabe en el Dead Letter Topic con el cuerpo ilegible.
+        header(record, Messaging.HEADER_EVENT_ID, envelope.eventId());
+        header(record, Messaging.HEADER_TRACE_ID, envelope.traceId());
+        header(record, Messaging.HEADER_CORRELATION_ID, envelope.correlationId());
+        header(record, Messaging.HEADER_EVENT_TYPE, envelope.type());
+
+        template.send(record);
+        log.debug("[kafka] publicado {} en {} key={} eventId={}",
+                envelope.type(), topic, key, envelope.eventId());
     }
 
     @Override
-    public void publishCommand(String routingKey, EventEnvelope envelope) {
+    public void publishCommand(String routingKey, EventEnvelope<Map<String, Object>> envelope) {
         RabbitTemplate template = properties.isRabbitEnabled() ? rabbitTemplate.getIfAvailable() : null;
         if (template == null) {
             log.info("[rabbit:off] rk={} type={} eventId={}", routingKey, envelope.type(), envelope.eventId());
@@ -65,5 +83,11 @@ public class DefaultDomainEventPublisher implements DomainEventPublisher {
             return message;
         });
         log.debug("[rabbit] comando {} enviado con rk={}", envelope.type(), routingKey);
+    }
+
+    private static void header(ProducerRecord<String, Object> record, String nombre, String valor) {
+        if (valor != null) {
+            record.headers().add(nombre, valor.getBytes(StandardCharsets.UTF_8));
+        }
     }
 }

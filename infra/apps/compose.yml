@@ -23,7 +23,7 @@ x-common-env: &common-env
   RABBITMQ_ADDRESSES: ${RABBITMQ_ADDRESSES:-rabbit1:5672,rabbit2:5672}
   RABBITMQ_USER: ${RABBITMQ_USER:-pedidos360}
   RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-pedidos360}
-  KAFKA_BOOTSTRAP: pedidos360-kafka:29092
+  KAFKA_BOOTSTRAP: pedidos360-kafka1:29092,pedidos360-kafka2:29092,pedidos360-kafka3:29092
   SERVER_PORT: "8080"
 
 x-healthcheck: &healthcheck
@@ -145,6 +145,24 @@ services:
     networks: [pedidos360-net]
     restart: unless-stopped
 
+  # ---------------- administrador de Kafka (EP5) ----------------
+  # Mismo criterio que el de RabbitMQ: sin "ports", solo por la red interna.
+  # Se llega a el por /api/kafkaadmin/** a traves del BFF, que ya exige rol Admin.
+  kafkaadmin-svc:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        SERVICE: ms-pedidos360-kafkaadmin
+    container_name: pedidos360-kafkaadmin
+    environment:
+      <<: *common-env
+    expose:
+      - "8080"
+    healthcheck: *healthcheck
+    networks: [pedidos360-net]
+    restart: unless-stopped
+
   # ---------------- BFF: unica puerta hacia el frontend ----------------
   bff-svc:
     build:
@@ -161,6 +179,7 @@ services:
       REPORT_URL: http://pedidos360-report:8080
       AUDIT_URL: http://pedidos360-audit:8080
       RABBITADMIN_URL: http://pedidos360-rabbitadmin:8080
+      KAFKAADMIN_URL: http://pedidos360-kafkaadmin:8080
     depends_on:
       orders-svc:
         condition: service_healthy

@@ -1,0 +1,54 @@
+server:
+  port: ${SERVER_PORT:8087}
+
+spring:
+  application:
+    name: ms-pedidos360-kafkaadmin
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+
+pedidos360:
+  security:
+    audiences: ${PEDIDOS360_AUDIENCES:api://pedidos360-api,1e8d01fa-bd60-4403-ae34-4288007ed4dd}
+    jwk-set-uri: ${PEDIDOS360_JWK_SET_URI:https://login.microsoftonline.com/41f0982b-bfd4-40ea-8b24-cd683cd0f362/discovery/v2.0/keys}
+    dev-secret: ${PEDIDOS360_DEV_SECRET:pedidos360-dev-secret-cambia-esto-en-produccion-1234567890}
+    dev-issuer: ${PEDIDOS360_DEV_ISSUER:http://localhost/dev-issuer}
+    cors-enabled: ${PEDIDOS360_CORS_ENABLED:true}
+    cors-allowed-origins: ${PEDIDOS360_CORS_ORIGINS:http://localhost:*,https://localhost:*}
+  messaging:
+    # Este microservicio administra Kafka: no publica ni consume eventos, asi que
+    # no necesita productor ni listeners. Solo el AdminClient, que se configura
+    # aparte en KafkaAdminClientConfig.
+    rabbit-enabled: false
+    kafka-enabled: false
+
+management:
+  health:
+    rabbit:
+      # Este microservicio no usa RabbitMQ, pero pedidos360-common arrastra
+      # spring-boot-starter-amqp al classpath y Spring activa el indicador solo.
+      # Sin apagarlo, /actuator/health responde DOWN por no poder conectarse a un
+      # broker que no necesita, el contenedor nunca pasa a healthy y el BFF, que
+      # depende de el con service_healthy, no arranca.
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+---
+spring:
+  config:
+    activate:
+      on-profile: azure
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${PEDIDOS360_ISSUER_URI:https://login.microsoftonline.com/41f0982b-bfd4-40ea-8b24-cd683cd0f362/v2.0}

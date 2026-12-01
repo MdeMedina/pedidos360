@@ -37,6 +37,7 @@ export class App {
     { path: '/reports', label: 'Reportería', icon: '📈', roles: ['ADMIN'] },
     { path: '/audit', label: 'Auditoría', icon: '🔍', roles: ['ADMIN', 'AUDITOR'] },
     { path: '/admin-colas', label: 'Colas', icon: '🐇', roles: ['ADMIN'] },
+    { path: '/admin-topicos', label: 'Tópicos', icon: '🌊', roles: ['ADMIN'] },
   ];
 
   readonly navItems = computed(() =>

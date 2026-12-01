@@ -25,7 +25,7 @@ x-common-env: &common-env
   RABBITMQ_ADDRESSES: ${RABBITMQ_ADDRESSES:-rabbit1:5672,rabbit2:5672}
   RABBITMQ_USER: ${RABBITMQ_USER:-pedidos360}
   RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-pedidos360}
-  KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-pedidos360-kafka:29092}
+  KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-pedidos360-kafka1:29092,pedidos360-kafka2:29092,pedidos360-kafka3:29092}
   SERVER_PORT: "8080"
 
 x-healthcheck: &healthcheck
@@ -130,6 +130,21 @@ services:
     networks: [pedidos360-net]
     restart: unless-stopped
 
+  # Administrador de Kafka (EP5): topicos, configuraciones y grupos de consumo.
+  # Mismo criterio que el de RabbitMQ, sin puerto publicado.
+  kafkaadmin-svc:
+    build:
+      <<: *build-base
+      args:
+        JAR_FILE: jars/kafkaadmin.jar
+    container_name: pedidos360-kafkaadmin
+    environment:
+      <<: *common-env
+    expose: ["8080"]
+    healthcheck: *healthcheck
+    networks: [pedidos360-net]
+    restart: unless-stopped
+
   bff-svc:
     build:
       <<: *build-base
@@ -144,10 +159,12 @@ services:
       REPORT_URL: http://pedidos360-report:8080
       AUDIT_URL: http://pedidos360-audit:8080
       RABBITADMIN_URL: http://pedidos360-rabbitadmin:8080
+      KAFKAADMIN_URL: http://pedidos360-kafkaadmin:8080
     depends_on:
       orders-svc: {condition: service_healthy}
       catalog-svc: {condition: service_healthy}
       rabbitadmin-svc: {condition: service_healthy}
+      kafkaadmin-svc: {condition: service_healthy}
     ports:
       # UNICO puerto publicado. Los demas usan "expose", es decir, solo son
       # alcanzables desde dentro de la red Docker: ni siquiera con el Security

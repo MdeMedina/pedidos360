@@ -3,6 +3,7 @@ package cl.duoc.pedidos360.audit.service;
 import cl.duoc.pedidos360.audit.domain.AuditEvent;
 import cl.duoc.pedidos360.audit.domain.AuditEventRepository;
 import cl.duoc.pedidos360.common.events.EventEnvelope;
+import cl.duoc.pedidos360.common.events.OrderEventPayload;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,7 +27,7 @@ public class AuditRecorder {
     }
 
     @Transactional
-    public void record(EventEnvelope envelope) {
+    public void record(EventEnvelope<OrderEventPayload> envelope) {
         // Idempotencia: Kafka garantiza at-least-once. Sin esta comprobacion, un
         // rebalanceo del grupo de consumo duplicaria filas en el timeline.
         if (repository.existsByEventId(envelope.eventId())) {

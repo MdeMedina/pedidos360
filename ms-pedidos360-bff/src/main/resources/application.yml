@@ -41,6 +41,7 @@ pedidos360:
       report: ${REPORT_URL:http://localhost:8084}
       audit: ${AUDIT_URL:http://localhost:8085}
       rabbitadmin: ${RABBITADMIN_URL:http://localhost:8086}
+      kafkaadmin: ${KAFKAADMIN_URL:http://localhost:8087}
 
 management:
   # El indicador de salud de RabbitMQ intenta abrir una conexion real. Sin broker

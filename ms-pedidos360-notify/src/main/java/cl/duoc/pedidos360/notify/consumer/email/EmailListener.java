@@ -43,7 +43,7 @@ public class EmailListener {
     }
 
     @RabbitListener(queues = Messaging.Q_EMAIL, ackMode = "MANUAL")
-    public void onEmail(EventEnvelope envelope,
+    public void onEmail(EventEnvelope<Map<String, Object>> envelope,
                         Channel channel,
                         @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag) {
         try {

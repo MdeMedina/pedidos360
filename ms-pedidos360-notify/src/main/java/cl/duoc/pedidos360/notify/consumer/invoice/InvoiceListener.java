@@ -2,6 +2,8 @@ package cl.duoc.pedidos360.notify.consumer.invoice;
 
 import java.time.Instant;
 
+import java.util.Map;
+
 import cl.duoc.pedidos360.common.events.EventEnvelope;
 import cl.duoc.pedidos360.common.events.Messaging;
 import cl.duoc.pedidos360.notify.consumer.Outbox;
@@ -35,7 +37,7 @@ public class InvoiceListener {
     }
 
     @RabbitListener(queues = Messaging.Q_INVOICE, ackMode = "MANUAL")
-    public void onInvoice(EventEnvelope envelope,
+    public void onInvoice(EventEnvelope<Map<String, Object>> envelope,
                           Channel channel,
                           @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag) {
         try {

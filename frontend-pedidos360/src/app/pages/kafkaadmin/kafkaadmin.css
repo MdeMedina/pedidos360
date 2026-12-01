@@ -1,0 +1,33 @@
+code {
+  font-family: var(--mono);
+  background: rgba(255, 255, 255, 0.07);
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+  font-size: 0.85em;
+}
+
+td .btn-row {
+  gap: 0.35rem;
+}
+
+/* Fila de detalle de particiones: se despliega bajo su tópico, así que no
+   lleva el borde superior que separa un tópico del siguiente. */
+tr.detalle > td {
+  border-top: none;
+  padding-top: 0;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+table.interna {
+  font-size: 0.85rem;
+  width: 100%;
+}
+
+table.interna th {
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+.clickable {
+  cursor: pointer;
+}

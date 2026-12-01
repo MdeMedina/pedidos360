@@ -1,6 +1,9 @@
 package cl.duoc.pedidos360.common.messaging;
 
+import java.util.Map;
+
 import cl.duoc.pedidos360.common.events.EventEnvelope;
+import cl.duoc.pedidos360.common.events.OrderEventPayload;
 
 /**
  * Separa los dos tipos de mensaje del Caso 0, que NO son intercambiables:
@@ -16,8 +19,8 @@ import cl.duoc.pedidos360.common.events.EventEnvelope;
 public interface DomainEventPublisher {
 
     /** Publica un hecho consumado en Kafka (orders.events / audit.timeline). */
-    void publishEvent(String topic, String key, EventEnvelope envelope);
+    void publishEvent(String topic, String key, EventEnvelope<OrderEventPayload> envelope);
 
     /** Encola un comando en RabbitMQ usando el exchange direct y su routing key. */
-    void publishCommand(String routingKey, EventEnvelope envelope);
+    void publishCommand(String routingKey, EventEnvelope<Map<String, Object>> envelope);
 }

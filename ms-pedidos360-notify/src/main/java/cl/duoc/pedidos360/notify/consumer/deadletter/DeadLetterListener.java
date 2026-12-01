@@ -2,6 +2,8 @@ package cl.duoc.pedidos360.notify.consumer.deadletter;
 
 import java.time.Instant;
 
+import java.util.Map;
+
 import cl.duoc.pedidos360.common.events.EventEnvelope;
 import cl.duoc.pedidos360.common.events.Messaging;
 import cl.duoc.pedidos360.notify.consumer.Outbox;
@@ -52,7 +54,7 @@ public class DeadLetterListener {
     @RabbitListener(
             queues = {Messaging.Q_EMAIL_DLQ, Messaging.Q_KITCHEN_DLQ, Messaging.Q_INVOICE_DLQ},
             ackMode = "MANUAL")
-    public void onDeadLetter(EventEnvelope envelope,
+    public void onDeadLetter(EventEnvelope<Map<String, Object>> envelope,
                              Channel channel,
                              @Header(AmqpHeaders.DELIVERY_TAG) long deliveryTag,
                              @Header(name = AmqpHeaders.CONSUMER_QUEUE, required = false) String cola) {

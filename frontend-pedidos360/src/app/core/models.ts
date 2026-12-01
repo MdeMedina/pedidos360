@@ -169,3 +169,81 @@ export interface OperationResponse {
   operation: string;
   detail: string;
 }
+
+// ---------------------------------------------------------------- Kafka (EP5)
+
+/** Una particion con su lider, sus replicas y los offsets vivos. */
+export interface KafkaPartition {
+  particion: number;
+  lider: number;
+  replicas: number[];
+  enSincronia: number[];
+  offsetInicial: number;
+  offsetFinal: number;
+}
+
+export interface KafkaTopic {
+  nombre: string;
+  particiones: number;
+  replicacion: number;
+  interno: boolean;
+  /** Parte de la topologia del Caso 0: la API no deja eliminarlo. */
+  protegido: boolean;
+  mensajesAproximados: number;
+  detalleParticiones: KafkaPartition[];
+  configuraciones: Record<string, string>;
+}
+
+/** Consumer lag de una particion: cuanto le falta al grupo para ponerse al dia. */
+export interface KafkaLagParticion {
+  topico: string;
+  particion: number;
+  offsetActual: number;
+  offsetFinal: number;
+  lag: number;
+  miembro: string;
+}
+
+export interface KafkaConsumerGroup {
+  grupo: string;
+  estado: string;
+  miembros: number;
+  lagTotal: number;
+  detalle: KafkaLagParticion[];
+}
+
+export interface KafkaBroker {
+  id: number;
+  host: string;
+  puerto: number;
+  controlador: boolean;
+}
+
+export interface KafkaCluster {
+  clusterId: string;
+  brokers: number;
+  detalleBrokers: KafkaBroker[];
+  topicos: number;
+  gruposConsumo: number;
+}
+
+export interface CrearTopicoRequest {
+  nombre: string;
+  particiones: number;
+  replicacion: number;
+  configuraciones: Record<string, string>;
+}
+
+export interface ActualizarConfiguracionRequest {
+  configuraciones: Record<string, string>;
+}
+
+export interface AmpliarParticionesRequest {
+  particiones: number;
+}
+
+export interface OperacionResponse {
+  operacion: string;
+  objetivo: string;
+  detalle: string;
+}

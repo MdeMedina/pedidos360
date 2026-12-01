@@ -4,14 +4,21 @@ import { Observable } from 'rxjs';
 
 import { environment } from '../../environments/environment';
 import {
+  ActualizarConfiguracionRequest,
+  AmpliarParticionesRequest,
   AuditEvent,
   BindingRequest,
+  CrearTopicoRequest,
   CreateExchangeRequest,
-  CreateQueueRequest,
   CreateOrderRequest,
+  CreateQueueRequest,
   DashboardSummary,
+  KafkaCluster,
+  KafkaConsumerGroup,
+  KafkaTopic,
   Kpis,
   LeadTimeReport,
+  OperacionResponse,
   OperationResponse,
   Order,
   OrderStatus,
@@ -164,5 +171,50 @@ export class ApiService {
   /** DELETE con cuerpo: un binding se identifica por cola + exchange + routing key. */
   deleteBinding(body: BindingRequest): Observable<OperationResponse> {
     return this.http.delete<OperationResponse>(`${this.base}/api/rabbitadmin/bindings`, { body });
+  }
+
+  // ---- administración de Kafka (EP5) ----
+
+  kafkaCluster(): Observable<KafkaCluster> {
+    return this.http.get<KafkaCluster>(`${this.base}/api/kafkaadmin/cluster`);
+  }
+
+  kafkaTopics(incluirInternos = false): Observable<KafkaTopic[]> {
+    return this.http.get<KafkaTopic[]>(`${this.base}/api/kafkaadmin/topics`, {
+      params: { incluirInternos },
+    });
+  }
+
+  kafkaTopic(nombre: string): Observable<KafkaTopic> {
+    return this.http.get<KafkaTopic>(`${this.base}/api/kafkaadmin/topics/${nombre}`);
+  }
+
+  createTopic(body: CrearTopicoRequest): Observable<KafkaTopic> {
+    return this.http.post<KafkaTopic>(`${this.base}/api/kafkaadmin/topics`, body);
+  }
+
+  /** PATCH y no PUT: se cambian solo las claves enviadas, no la configuración entera. */
+  updateTopicConfig(nombre: string, body: ActualizarConfiguracionRequest): Observable<KafkaTopic> {
+    return this.http.patch<KafkaTopic>(`${this.base}/api/kafkaadmin/topics/${nombre}/config`, body);
+  }
+
+  growTopicPartitions(nombre: string, body: AmpliarParticionesRequest): Observable<KafkaTopic> {
+    return this.http.patch<KafkaTopic>(`${this.base}/api/kafkaadmin/topics/${nombre}/partitions`, body);
+  }
+
+  deleteTopic(nombre: string): Observable<OperacionResponse> {
+    return this.http.delete<OperacionResponse>(`${this.base}/api/kafkaadmin/topics/${nombre}`);
+  }
+
+  kafkaConsumerGroups(): Observable<KafkaConsumerGroup[]> {
+    return this.http.get<KafkaConsumerGroup[]>(`${this.base}/api/kafkaadmin/consumer-groups`);
+  }
+
+  kafkaConsumerGroup(grupo: string): Observable<KafkaConsumerGroup> {
+    return this.http.get<KafkaConsumerGroup>(`${this.base}/api/kafkaadmin/consumer-groups/${grupo}`);
+  }
+
+  deleteConsumerGroup(grupo: string): Observable<OperacionResponse> {
+    return this.http.delete<OperacionResponse>(`${this.base}/api/kafkaadmin/consumer-groups/${grupo}`);
   }
 }

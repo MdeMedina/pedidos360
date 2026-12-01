@@ -1,14 +1,85 @@
 # ============================================================================
 # infra/kafka/compose.yml  ->  VM ec2-kafka del Caso 0
 #
+#   docker network create pedidos360-net        (una sola vez)
 #   docker compose -f infra/kafka/compose.yml up -d
+#   docker exec pedidos360-kafka1 kafka-broker-api-versions --bootstrap-server localhost:29092
 #
-# El enunciado pide explicitamente "kafka (con Zookeeper)". Kafka moderno puede
-# correr en modo KRaft sin ZooKeeper, pero aqui se respeta el enunciado y ademas
-# sirve para entender el rol del coordinador: ZooKeeper mantiene el registro de
-# brokers, la eleccion de controlador y los metadatos de particiones.
+# Kafka UI:  http://<host>:8090
+#
+# ---------------------------------------------------------------------------
+# POR QUE TRES BROKERS Y NO UNO
+#
+# Con un solo broker el factor de replicacion solo puede ser 1, y con RF=1 no
+# hay tolerancia a fallos: si el broker cae, se pierden los datos (guia 3.3.1).
+# Tres brokers permiten RF=3 con min.insync.replicas=2, que es el estandar de
+# produccion: el cluster sigue aceptando escrituras con un broker caido y solo
+# se detiene si caen dos.
+#
+# POR QUE ZOOKEEPER
+#
+# Kafka moderno puede correr en KRaft y prescindir de el, pero el enunciado pide
+# explicitamente "Zookeeper y brokers". Ademas hace visible su rol: mantiene el
+# registro de brokers, elige el controlador y guarda los metadatos de particiones.
 # ============================================================================
 name: pedidos360-kafka
+
+# Todo lo que comparten los tres brokers, escrito una sola vez. Si la direccion
+# de ZooKeeper o un factor de replicacion estuvieran copiados tres veces, el dia
+# que alguien cambie uno y no los otros el cluster arranca en un estado
+# inconsistente que no da error hasta mucho despues.
+x-broker-comun: &broker-comun
+  image: confluentinc/cp-kafka:7.6.1
+  depends_on:
+    zookeeper:
+      condition: service_healthy
+  networks:
+    - pedidos360-net
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:29092 --list || exit 1"]
+    interval: 10s
+    timeout: 10s
+    retries: 12
+    start_period: 45s
+
+x-broker-env: &broker-env
+  KAFKA_ZOOKEEPER_CONNECT: pedidos360-zookeeper:2181
+
+  # Dos listeners sobre el mismo broker:
+  #   INTERNAL -> lo usan los microservicios dentro de la red Docker
+  #   EXTERNAL -> lo usa tu maquina para depurar
+  # Sin esta separacion un cliente externo recibiria como "advertised" un
+  # hostname de Docker que no puede resolver, y fallaria DESPUES de conectar.
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+
+  # Con tres brokers, los topicos internos tambien se replican: si el broker que
+  # guarda los offsets cayera y no estuvieran replicados, todos los grupos
+  # perderian su posicion de lectura.
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+
+  # Valores por defecto para los topicos que se creen sin especificarlos.
+  KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+  KAFKA_NUM_PARTITIONS: 3
+  # min.insync.replicas=2 + acks=all en el productor: una escritura se confirma
+  # solo cuando la tienen al menos dos brokers. Es lo que convierte "replicado"
+  # en "no se pierde".
+  KAFKA_MIN_INSYNC_REPLICAS: 2
+
+  KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+  # Retencion por defecto: 7 dias. Cada topico la ajusta por su cuenta
+  # (KafkaTopicsConfig) o desde el microservicio administrador.
+  KAFKA_LOG_RETENTION_HOURS: 168
+  KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 60000
+
+  # 512 MB por broker en vez del giga por defecto: tres brokers en una instancia
+  # pequena no caben con la configuracion de fabrica.
+  KAFKA_HEAP_OPTS: "-Xmx512m -Xms256m"
 
 services:
   zookeeper:
@@ -33,58 +104,54 @@ services:
       - pedidos360-net
     restart: unless-stopped
 
-  kafka:
-    image: confluentinc/cp-kafka:7.6.1
-    container_name: pedidos360-kafka
-    hostname: pedidos360-kafka
-    depends_on:
-      zookeeper:
-        condition: service_healthy
+  kafka1:
+    <<: *broker-comun
+    container_name: pedidos360-kafka1
+    hostname: pedidos360-kafka1
     environment:
+      <<: *broker-env
       KAFKA_BROKER_ID: 1
-      KAFKA_ZOOKEEPER_CONNECT: pedidos360-zookeeper:2181
-
-      # Dos listeners con el mismo broker:
-      #   INTERNAL -> lo usan los microservicios dentro de la red Docker
-      #   EXTERNAL -> lo usa tu maquina (localhost:9092) para depurar
-      # Sin esta separacion, un cliente externo recibiria como "advertised" un
-      # hostname de Docker que no puede resolver, y fallaria DESPUES de conectar.
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
       KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://pedidos360-kafka:29092,EXTERNAL://localhost:9092
-      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
-
-      # 1 broker para el MVP: no se puede replicar mas de lo que hay.
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
-      KAFKA_NUM_PARTITIONS: 3
-      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://pedidos360-kafka1:29092,EXTERNAL://localhost:9092
     ports:
       - "9092:9092"
-    healthcheck:
-      test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:29092 --list || exit 1"]
-      interval: 10s
-      timeout: 10s
-      retries: 12
-      start_period: 40s
-    networks:
-      - pedidos360-net
-    restart: unless-stopped
 
-  # Consola web opcional para ver topicos, particiones, offsets y mensajes.
-  # Muy util en la defensa: permite mostrar el evento viajando de verdad.
+  kafka2:
+    <<: *broker-comun
+    container_name: pedidos360-kafka2
+    hostname: pedidos360-kafka2
+    environment:
+      <<: *broker-env
+      KAFKA_BROKER_ID: 2
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://pedidos360-kafka2:29092,EXTERNAL://localhost:9093
+    ports:
+      - "9093:9093"
+
+  kafka3:
+    <<: *broker-comun
+    container_name: pedidos360-kafka3
+    hostname: pedidos360-kafka3
+    environment:
+      <<: *broker-env
+      KAFKA_BROKER_ID: 3
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://pedidos360-kafka3:29092,EXTERNAL://localhost:9094
+    ports:
+      - "9094:9094"
+
+  # Consola web: topicos, particiones, offsets, mensajes y consumer lag.
+  # Es donde se ve el evento viajando de verdad.
   kafka-ui:
     image: provectuslabs/kafka-ui:latest
     container_name: pedidos360-kafka-ui
     depends_on:
-      kafka:
+      kafka1:
         condition: service_healthy
     environment:
       KAFKA_CLUSTERS_0_NAME: pedidos360
-      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: pedidos360-kafka:29092
+      # Los tres: si kafka1 esta caido, la consola sigue funcionando por los otros.
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: pedidos360-kafka1:29092,pedidos360-kafka2:29092,pedidos360-kafka3:29092
       KAFKA_CLUSTERS_0_ZOOKEEPER: pedidos360-zookeeper:2181
       DYNAMIC_CONFIG_ENABLED: "true"
     ports:

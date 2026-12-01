@@ -1,0 +1,373 @@
+<div class="page">
+  <div class="page-head">
+    <div>
+      <h1>Administración de tópicos</h1>
+      <p class="muted">
+        Estado real del clúster de streaming y gestión de la plataforma. Las operaciones las
+        ejecuta <code>ms-pedidos360-kafkaadmin</code> con el <code>AdminClient</code> de Kafka,
+        el mismo protocolo que usa <code>kafka-topics</code>.
+      </p>
+    </div>
+    <button class="ghost" (click)="load()" [disabled]="loading()">Actualizar</button>
+  </div>
+
+  @if (error()) {
+    <div class="alert alert-error">{{ error() }}</div>
+  }
+  @if (info()) {
+    <div class="alert alert-ok">{{ info() }}</div>
+  }
+  @if (mensajesEnDlt() > 0) {
+    <div class="alert alert-error">
+      Hay {{ mensajesEnDlt() }} mensaje(s) en los Dead Letter Topics. Son eventos que no se
+      pudieron procesar tras agotar los reintentos: revísalos antes de borrarlos.
+    </div>
+  }
+  @if (gruposConLag().length) {
+    <div class="alert alert-info">
+      {{ gruposConLag().length }} grupo(s) con retraso. El <em>consumer lag</em> es la distancia
+      entre lo producido y lo procesado: si crece, el consumidor no da abasto.
+    </div>
+  }
+  @if (particionesDegradadas().length) {
+    <div class="alert alert-error">
+      Particiones sin todas sus réplicas en sincronía: {{ particionesDegradadas().join(', ') }}.
+      Es probable que un broker esté caído o atrasado.
+    </div>
+  }
+
+  <div class="grid grid-4">
+    <div class="card kpi">
+      <span class="kpi-label">Brokers</span>
+      <span class="kpi-value">{{ cluster()?.brokers ?? 0 }}</span>
+      <span class="faint">{{ cluster()?.clusterId ?? 'sin conexión' }}</span>
+    </div>
+    <div class="card kpi">
+      <span class="kpi-label">Tópicos</span>
+      <span class="kpi-value">{{ topics().length }}</span>
+      <span class="faint">Sin contar los internos</span>
+    </div>
+    <div class="card kpi">
+      <span class="kpi-label">Consumer lag</span>
+      <span class="kpi-value">{{ lagTotal() }}</span>
+      <span class="faint">0 = procesando en tiempo real</span>
+    </div>
+    <div class="card kpi">
+      <span class="kpi-label">En DLT</span>
+      <span class="kpi-value">{{ mensajesEnDlt() }}</span>
+      <span class="faint">Tras agotar reintentos</span>
+    </div>
+  </div>
+
+  <!-- ------------------------------------------------------------ brokers -->
+  @if (cluster(); as c) {
+    <div class="card" style="margin-top: 1rem">
+      <div class="card-head">
+        <h2>Brokers</h2>
+        <span class="faint">El controlador coordina particiones y elige líderes</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>ID</th><th>Host</th><th class="right">Puerto</th><th>Rol</th></tr>
+          </thead>
+          <tbody>
+            @for (b of c.detalleBrokers; track b.id) {
+              <tr>
+                <td class="mono">{{ b.id }}</td>
+                <td class="mono">{{ b.host }}</td>
+                <td class="right mono">{{ b.puerto }}</td>
+                <td>
+                  @if (b.controlador) {
+                    <span class="badge badge-ACCEPTED">Controlador</span>
+                  } @else {
+                    <span class="badge badge-DELIVERED">Broker</span>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  }
+
+  <!-- ------------------------------------------------------------ tópicos -->
+  <div class="card" style="margin-top: 1rem">
+    <div class="card-head">
+      <h2>Tópicos</h2>
+      <span class="faint">Haz clic en una fila para ver sus particiones</span>
+    </div>
+
+    @if (loading()) {
+      <p class="muted"><span class="spinner"></span> Consultando el clúster…</p>
+    } @else if (topics().length === 0) {
+      <div class="empty">
+        Sin tópicos. ¿Está Kafka levantado y <code>PEDIDOS360_KAFKA_ENABLED=true</code>?
+      </div>
+    } @else {
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Tópico</th>
+              <th class="right">Particiones</th>
+              <th class="right">Réplicas</th>
+              <th class="right">Mensajes</th>
+              <th>Retención</th>
+              <th>Limpieza</th>
+              <th class="right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (t of topics(); track t.nombre) {
+              <tr class="clickable" (click)="alternarDetalle(t.nombre)">
+                <td class="mono">
+                  {{ t.nombre }}
+                  @if (esDlt(t.nombre)) {
+                    <span class="badge badge-CANCELLED">DLT</span>
+                  }
+                  @if (t.protegido) {
+                    <span class="badge badge-ACCEPTED">sistema</span>
+                  }
+                </td>
+                <td class="right mono">{{ t.particiones }}</td>
+                <td class="right">
+                  <span class="badge" [class.badge-DELIVERED]="t.replicacion > 1"
+                        [class.badge-CANCELLED]="t.replicacion === 1">
+                    {{ t.replicacion }}
+                  </span>
+                </td>
+                <td class="right mono">{{ t.mensajesAproximados }}</td>
+                <td class="mono">{{ retencionLegible(t) }}</td>
+                <td class="mono">{{ configuracion(t, 'cleanup.policy') }}</td>
+                <td class="right">
+                  <div class="btn-row" style="justify-content: flex-end">
+                    <button class="danger sm" (click)="eliminarTopico(t.nombre); $event.stopPropagation()"
+                            [disabled]="busy() || t.protegido"
+                            [title]="t.protegido ? 'Pertenece a la topología del sistema' : ''">
+                      Eliminar
+                    </button>
+                  </div>
+                </td>
+              </tr>
+
+              @if (expandido() === t.nombre) {
+                <tr class="detalle">
+                  <td colspan="7">
+                    <table class="interna">
+                      <thead>
+                        <tr>
+                          <th>Partición</th>
+                          <th>Líder</th>
+                          <th>Réplicas</th>
+                          <th>En sincronía (ISR)</th>
+                          <th class="right">Offset inicial</th>
+                          <th class="right">Offset final</th>
+                          <th class="right">Mensajes</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (p of t.detalleParticiones; track p.particion) {
+                          <tr>
+                            <td class="mono">{{ p.particion }}</td>
+                            <td class="mono">{{ p.lider }}</td>
+                            <td class="mono">{{ p.replicas.join(', ') }}</td>
+                            <td>
+                              <span class="badge"
+                                    [class.badge-DELIVERED]="particionSana(p.replicas, p.enSincronia)"
+                                    [class.badge-CANCELLED]="!particionSana(p.replicas, p.enSincronia)">
+                                {{ p.enSincronia.join(', ') }}
+                              </span>
+                            </td>
+                            <td class="right mono">{{ p.offsetInicial }}</td>
+                            <td class="right mono">{{ p.offsetFinal }}</td>
+                            <td class="right mono">{{ p.offsetFinal - p.offsetInicial }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+
+                    @if (configuracionesDe(t).length) {
+                      <p class="faint" style="margin-top: 0.6rem">
+                        Configuración propia del tópico:
+                        @for (c of configuracionesDe(t); track c.clave) {
+                          <code>{{ c.clave }}={{ c.valor }}</code>
+                        }
+                      </p>
+                    }
+                  </td>
+                </tr>
+              }
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+
+  <!-- --------------------------------------------------- grupos de consumo -->
+  <div class="card" style="margin-top: 1rem">
+    <div class="card-head">
+      <h2>Grupos de consumo</h2>
+      <span class="faint">Cada grupo lleva su propio offset sobre los mismos mensajes</span>
+    </div>
+
+    @if (groups().length === 0 && !loading()) {
+      <div class="empty">
+        Ningún grupo registrado todavía. Los grupos aparecen cuando un consumidor se conecta.
+      </div>
+    } @else {
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Grupo</th>
+              <th>Estado</th>
+              <th class="right">Miembros</th>
+              <th class="right">Lag total</th>
+              <th>Reparto de particiones</th>
+              <th class="right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (g of groups(); track g.grupo) {
+              <tr>
+                <td class="mono">{{ g.grupo }}</td>
+                <td>
+                  <span class="badge" [class.badge-DELIVERED]="g.estado === 'Stable'"
+                        [class.badge-PREPARING]="g.estado !== 'Stable'">
+                    {{ g.estado }}
+                  </span>
+                </td>
+                <td class="right mono">{{ g.miembros }}</td>
+                <td class="right">
+                  <span class="badge" [class.badge-DELIVERED]="g.lagTotal === 0"
+                        [class.badge-CANCELLED]="g.lagTotal > 0">
+                    {{ g.lagTotal }}
+                  </span>
+                </td>
+                <td>
+                  <table class="interna">
+                    <tbody>
+                      @for (d of g.detalle; track d.topico + '-' + d.particion) {
+                        <tr>
+                          <td class="mono">{{ d.topico }}-{{ d.particion }}</td>
+                          <td class="mono">{{ d.offsetActual }} / {{ d.offsetFinal }}</td>
+                          <td>
+                            <span class="badge" [class.badge-DELIVERED]="d.lag === 0"
+                                  [class.badge-CANCELLED]="d.lag > 0">lag {{ d.lag }}</span>
+                          </td>
+                          <td class="faint mono">{{ d.miembro }}</td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </td>
+                <td class="right">
+                  <div class="btn-row" style="justify-content: flex-end">
+                    <button class="danger sm" (click)="eliminarGrupo(g.grupo)" [disabled]="busy()">
+                      Eliminar
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </div>
+
+  <!-- ---------------------------------------------------------- formularios -->
+  <div class="grid grid-2" style="margin-top: 1rem">
+    <div class="card">
+      <div class="card-head"><h2>Nuevo tópico</h2></div>
+      <div class="field">
+        <label for="tnombre">Nombre</label>
+        <input id="tnombre" [value]="topicForm().nombre" placeholder="demo.pedidos"
+               (input)="patchTopic('nombre', $any($event.target).value)" />
+      </div>
+      <div class="field">
+        <label for="tpart">Particiones</label>
+        <input id="tpart" type="number" min="1" max="50" [value]="topicForm().particiones"
+               (input)="patchTopic('particiones', +$any($event.target).value)" />
+        <span class="faint">Es el paralelismo máximo del grupo de consumo.</span>
+      </div>
+      <div class="field">
+        <label for="trepl">Factor de replicación</label>
+        <input id="trepl" type="number" min="1" max="5" [value]="topicForm().replicacion"
+               (input)="patchTopic('replicacion', +$any($event.target).value)" />
+        <span class="faint">No puede superar el número de brokers del clúster.</span>
+      </div>
+      <div class="field">
+        <label for="tret">Retención (días)</label>
+        <input id="tret" type="number" min="1" [value]="retencionDias()"
+               (input)="retencionDias.set(+$any($event.target).value)" />
+      </div>
+      <div class="field">
+        <label for="tpol">Política de limpieza</label>
+        <select id="tpol" [value]="cleanupPolicy()"
+                (change)="cleanupPolicy.set($any($event.target).value)">
+          @for (p of cleanupPolicies; track p) {
+            <option [value]="p">{{ p }}</option>
+          }
+        </select>
+        <span class="faint">
+          <code>delete</code> borra por antigüedad; <code>compact</code> conserva el último
+          valor de cada clave.
+        </span>
+      </div>
+      <button (click)="crearTopico()" [disabled]="busy() || !topicForm().nombre">Crear tópico</button>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>Modificar tópico</h2>
+        <span class="faint">Sin recrearlo ni perder mensajes</span>
+      </div>
+      <div class="field">
+        <label for="ctopic">Tópico</label>
+        <select id="ctopic" [value]="configTopic()"
+                (change)="configTopic.set($any($event.target).value)">
+          <option value="">— elige uno —</option>
+          @for (t of topics(); track t.nombre) {
+            <option [value]="t.nombre">{{ t.nombre }}</option>
+          }
+        </select>
+      </div>
+      <div class="field">
+        <label for="cret">Retención (días)</label>
+        <input id="cret" type="number" min="1" [value]="configRetencionDias()"
+               (input)="configRetencionDias.set(+$any($event.target).value)" />
+      </div>
+      <div class="field">
+        <label for="cpol">Política de limpieza</label>
+        <select id="cpol" [value]="configPolicy()"
+                (change)="configPolicy.set($any($event.target).value)">
+          @for (p of cleanupPolicies; track p) {
+            <option [value]="p">{{ p }}</option>
+          }
+        </select>
+      </div>
+      <button (click)="aplicarConfiguracion()" [disabled]="busy() || !configTopic()">
+        Aplicar configuración
+      </button>
+
+      <hr style="margin: 1rem 0; border-color: rgba(255,255,255,0.08)" />
+
+      <div class="field">
+        <label for="cpart">Ampliar a N particiones</label>
+        <input id="cpart" type="number" min="1" max="50" [value]="nuevasParticiones()"
+               (input)="nuevasParticiones.set(+$any($event.target).value)" />
+        <span class="faint">
+          Kafka solo permite aumentar. Reducir rompería el orden por clave de los mensajes
+          ya escritos, porque la partición se decide con <code>hash(key) % particiones</code>.
+        </span>
+      </div>
+      <button (click)="ampliarParticiones()" [disabled]="busy() || !configTopic()">
+        Ampliar particiones
+      </button>
+    </div>
+  </div>
+</div>

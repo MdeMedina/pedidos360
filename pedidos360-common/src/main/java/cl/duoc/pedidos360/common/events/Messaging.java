@@ -28,4 +28,30 @@ public final class Messaging {
     // ---- Kafka (events: "esto ya paso") ----
     public static final String TOPIC_ORDERS_EVENTS = "orders.events";
     public static final String TOPIC_AUDIT_TIMELINE = "audit.timeline";
+
+    /**
+     * Sufijo que Spring Kafka le pone al Dead Letter Topic. Lo fija
+     * DeadLetterPublishingRecoverer y se repite aqui para poder nombrar los DLT
+     * en el administrador y en la consola sin escribirlos a mano.
+     */
+    public static final String DLT_SUFFIX = ".DLT";
+
+    public static String deadLetterTopic(String topic) {
+        return topic + DLT_SUFFIX;
+    }
+
+    // ---- Grupos de consumo ----
+    // Cada grupo lleva su propio offset sobre los MISMOS mensajes: reporteria y
+    // auditoria leen todo el flujo sin quitarselo al otro. Esa es la diferencia
+    // de fondo con una cola, donde el primero que consume se lleva el mensaje.
+    public static final String GROUP_REPORT = "pedidos360-report";
+    public static final String GROUP_AUDIT = "pedidos360-audit";
+
+    // ---- Cabeceras de trazabilidad (guia 3.3.3) ----
+    // Van en las cabeceras ademas del cuerpo: siguen siendo legibles aunque el
+    // payload llegue corrupto y el mensaje termine en el Dead Letter Topic.
+    public static final String HEADER_EVENT_ID = "x-event-id";
+    public static final String HEADER_TRACE_ID = "x-trace-id";
+    public static final String HEADER_CORRELATION_ID = "x-correlation-id";
+    public static final String HEADER_EVENT_TYPE = "x-event-type";
 }

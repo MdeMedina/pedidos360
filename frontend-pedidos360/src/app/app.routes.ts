@@ -60,6 +60,12 @@ export const routes: Routes = [
       import('./pages/rabbitadmin/rabbitadmin').then((m) => m.RabbitAdminPage),
   },
   {
+    path: 'admin-topicos',
+    canActivate: [roleGuard('ADMIN')],
+    loadComponent: () =>
+      import('./pages/kafkaadmin/kafkaadmin').then((m) => m.KafkaAdminPage),
+  },
+  {
     path: 'forbidden',
     loadComponent: () => import('./pages/forbidden/forbidden').then((m) => m.ForbiddenPage),
   },

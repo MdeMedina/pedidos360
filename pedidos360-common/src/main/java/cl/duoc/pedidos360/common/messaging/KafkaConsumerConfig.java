@@ -33,6 +33,7 @@ import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.kafka.listener.RetryListener;
 import org.springframework.kafka.listener.RecordInterceptor;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
 import org.springframework.kafka.support.serializer.JsonDeserializer;
@@ -183,6 +184,35 @@ public class KafkaConsumerConfig implements KafkaListenerConfigurer {
                 IllegalArgumentException.class);
 
         handler.setLogLevel(org.springframework.kafka.KafkaException.Level.WARN);
+
+        // Niveles de log de la guia 3.3.3: WARN mientras se reintenta, ERROR
+        // cuando el mensaje se da por perdido y va a la DLT. Sin esto, la
+        // publicacion en la DLT solo se registra a nivel DEBUG y un fallo
+        // definitivo pasa desapercibido en produccion.
+        handler.setRetryListeners(new RetryListener() {
+
+            @Override
+            public void failedDelivery(ConsumerRecord<?, ?> registro, Exception ex, int intento) {
+                log.warn("Intento {} fallido en {}-{}@{}: {}",
+                        intento, registro.topic(), registro.partition(), registro.offset(),
+                        causaRaiz(ex));
+            }
+
+            @Override
+            public void recovered(ConsumerRecord<?, ?> registro, Exception ex) {
+                log.error("Fallo definitivo en {}-{}@{}, enviado a {}: {}",
+                        registro.topic(), registro.partition(), registro.offset(),
+                        Messaging.deadLetterTopic(registro.topic()), causaRaiz(ex));
+            }
+
+            @Override
+            public void recoveryFailed(ConsumerRecord<?, ?> registro, Exception original, Exception fallo) {
+                // El peor caso: ni siquiera se pudo guardar el mensaje fallido.
+                // Kafka no confirmara el offset, asi que se reintentara.
+                log.error("No se pudo publicar en la DLT {}-{}@{}: {}",
+                        registro.topic(), registro.partition(), registro.offset(), fallo.getMessage());
+            }
+        });
         return handler;
     }
 
@@ -222,6 +252,44 @@ public class KafkaConsumerConfig implements KafkaListenerConfigurer {
                 MDC.clear();
             }
         };
+    }
+
+    /**
+     * Mensaje util de una excepcion envuelta.
+     *
+     * Spring envuelve el fallo del listener en ListenerExecutionFailedException,
+     * cuyo mensaje es siempre el mismo: "Listener method could not be invoked
+     * with the incoming message". Eso no le sirve a nadie para diagnosticar. La
+     * causa raiz es la que dice QUE paso: que campo no valido, o por que no se
+     * pudo deserializar.
+     */
+    private static String causaRaiz(Throwable ex) {
+        Throwable actual = ex;
+        while (actual.getCause() != null && actual.getCause() != actual) {
+            if (actual instanceof MethodArgumentNotValidException invalida) {
+                return "validacion: " + camposInvalidos(invalida);
+            }
+            actual = actual.getCause();
+        }
+        if (actual instanceof MethodArgumentNotValidException invalida) {
+            return "validacion: " + camposInvalidos(invalida);
+        }
+        String detalle = actual.getMessage();
+        return "%s: %s".formatted(actual.getClass().getSimpleName(),
+                detalle == null ? "sin detalle" : detalle.replaceAll("\\s+", " "));
+    }
+
+    /**
+     * Solo el campo y el motivo, no el volcado entero.
+     *
+     * El toString() de MethodArgumentNotValidException incluye todos los codigos
+     * de resolucion de mensajes de Spring: media pantalla por cada campo. Lo que
+     * hace falta para diagnosticar cabe en una linea.
+     */
+    private static String camposInvalidos(MethodArgumentNotValidException ex) {
+        return ex.getBindingResult().getFieldErrors().stream()
+                .map(error -> "%s (%s)".formatted(error.getField(), error.getDefaultMessage()))
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     private static void ponerEnMdc(String clave, String valor) {

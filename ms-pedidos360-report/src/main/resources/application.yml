@@ -26,6 +26,9 @@ spring:
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      # acks=all, enable.idempotence y el formato JSON sin cabeceras de tipo se
+      # fijan en KafkaProducerConfig, que los aplica a TODOS los productores:
+      # tambien al que publica en el Dead Letter Topic.
 
 pedidos360:
   security:

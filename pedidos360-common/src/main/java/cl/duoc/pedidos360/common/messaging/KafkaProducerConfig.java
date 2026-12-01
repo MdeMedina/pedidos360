@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.core.ProducerFactory;
+import org.springframework.kafka.support.serializer.JsonSerializer;
 
 /**
  * Tuning del productor (guia 3.3.2, "Tuning (buffers, retention) y pruebas de carga").
@@ -59,6 +60,28 @@ public class KafkaProducerConfig {
     ProducerFactory<String, Object> eventProducerFactory(KafkaProperties kafkaProperties) {
         Map<String, Object> props = new HashMap<>(kafkaProperties.buildProducerProperties(null));
 
+        // --- Durabilidad: NO son opcionales, y por eso viven aqui ---
+        //
+        // Estaban solo en el application.yml de orders, asi que reporteria y
+        // auditoria publicaban en el Dead Letter Topic con acks=1. El DLT es
+        // justamente donde peor sienta perder un mensaje: es la evidencia de un
+        // fallo que alguien va a investigar.
+        //
+        // acks=all + min.insync.replicas=2 (ver KafkaTopicsConfig): una
+        // escritura se confirma solo cuando la tienen al menos dos brokers.
+        props.put(ProducerConfig.ACKS_CONFIG, "all");
+        // Idempotencia del PRODUCTOR: el broker descarta duplicados por numero
+        // de secuencia si un reintento de red reenvia el mismo lote. Ojo, esto
+        // protege el tramo productor->broker; la idempotencia del CONSUMIDOR es
+        // otra cosa y se resuelve con el eventId (guia 3.3.3).
+        props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
+        // Con idempotencia activa, Kafka admite hasta 5 lotes en vuelo sin
+        // perder el orden dentro de la particion.
+        props.put(ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION, 5);
+        // JSON puro, sin la cabecera __TypeId__ de Jackson: el mensaje debe
+        // poder leerlo un consumidor escrito en otro lenguaje.
+        props.put(JsonSerializer.ADD_TYPE_INFO_HEADERS, false);
+
         props.put(ProducerConfig.BATCH_SIZE_CONFIG, BATCH_SIZE);
         props.put(ProducerConfig.LINGER_MS_CONFIG, LINGER_MS);
         // snappy: el mejor equilibrio entre CPU y red para payloads JSON, que
@@ -69,8 +92,7 @@ public class KafkaProducerConfig {
 
         // Reintentos del propio cliente ante errores transitorios del broker.
         // Son seguros sin reordenar mensajes porque enable.idempotence esta
-        // activo (application.yml): el broker descarta los duplicados por
-        // numero de secuencia y respeta el orden dentro de la particion.
+        // activo unas lineas mas arriba.
         props.put(ProducerConfig.RETRIES_CONFIG, 3);
         props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 30000);
         props.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, 10000);

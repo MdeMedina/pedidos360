@@ -54,7 +54,7 @@ public class OrdersEventsListener {
 
         // traceId, eventId y topic ya estan en el MDC (ver KafkaConsumerConfig),
         // asi que no hace falta repetirlos en cada linea.
-        log.debug("[report] {} pedido={} particion={} offset={}",
+        log.info("[report] {} pedido={} particion={} offset={}",
                 envelope.type(), envelope.aggregateId(), particion, offset);
 
         projector.apply(envelope.type(), envelope.occurredAt(), envelope.payload());

@@ -43,7 +43,7 @@ public class AuditTimelineListener {
                              @Header(KafkaHeaders.RECEIVED_PARTITION) int particion,
                              @Header(KafkaHeaders.OFFSET) long offset) {
 
-        log.debug("[audit] {} pedido={} particion={} offset={}",
+        log.info("[audit] {} pedido={} particion={} offset={}",
                 envelope.type(), envelope.aggregateId(), particion, offset);
 
         recorder.record(envelope);

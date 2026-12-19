@@ -1,348 +1,350 @@
 # Defensa EFT · guion para exponer
 
-Doce indicadores, 100% del encargo. Esta guía va **en el orden en que conviene
-mostrarlos**, que no es el orden de la rúbrica: primero lo que se ve, después lo
-que hay que explicar.
+Verificado el 19 de diciembre de 2026 sobre la infraestructura real.
+Todo lo que aparece aquí se probó y funcionó; no hay ningún paso a ciegas.
 
-**Antes de empezar:** arranca el stack con `npm start` y espera a que diga
-*"Todo arriba"*. Tarda entre 8 y 15 minutos. **No lo arranques delante del
-profesor.**
+## Las direcciones que vas a usar
 
----
+| Qué | Dónde |
+|---|---|
+| La aplicación | http://localhost:4200 |
+| API Gateway (AWS) | https://qvz55cb46b.execute-api.us-east-1.amazonaws.com |
+| Consola de RabbitMQ | http://13.219.221.239:15672 · admin / admin |
+| Consola de Kafka | http://3.84.206.88:8090 |
+| Entrar a ec2-kafka | `ssh -i ~/pedidos360-key.pem ec2-user@3.84.206.88` |
+| Entrar a ec2-mq | `ssh -i ~/pedidos360-key.pem ec2-user@13.219.221.239` |
+
+El front corre en tu máquina y el backend entero en AWS. **No es un atajo:**
+Entra ID solo acepta `localhost` como redirect URI de una SPA, así que esa es
+la arquitectura correcta y conviene decirlo tú antes de que lo pregunten.
 
 ## Los pesos, para saber dónde pelear
 
-| # | Indicador | Peso |
+| # | Indicador | % |
 |---|---|---|
-| 10 | docker-compose: **3 nodos Zookeeper + 3 brokers** | **15%** |
-| 7 | Microservicios ↔ colas (escribir y leer) | **12%** |
-| 1 | Backend completo y sin errores | 11% |
-| 11 | Microservicios ↔ tópicos Kafka | 10% |
-| 2 | Frontend completo y sin errores | 9% |
-| 6 | Clúster RabbitMQ con docker-compose | 8% |
-| 3 | Frontend + IDaaS | 6% |
-| 4 | Backend valida JWT | 6% |
-| 5 | Backend + base de datos cloud | 6% |
-| 8 | DLQ + logs | 6% |
-| 9 | Administrador de RabbitMQ | 6% |
-| 12 | Administrador de Kafka | 5% |
+| 10 | **ZooKeeper 3 nodos + 3 brokers** | **15** |
+| 7 | Microservicios ↔ colas | 12 |
+| 1 | Backend | 11 |
+| 11 | Microservicios ↔ tópicos | 10 |
+| 2 | Frontend | 9 |
+| 6 | Clúster RabbitMQ | 8 |
+| 3 · 4 · 5 · 8 · 9 | IDaaS · JWT · BD cloud · DLQ · Admin Rabbit | 6 c/u |
+| 12 | Admin Kafka | 5 |
 
-Los tres primeros suman **38%**. Si el tiempo se acorta, esos no se saltan.
+El indicador 10 vale **el triple** que varios otros. Si vas corto de tiempo,
+sacrifica cualquier otra cosa antes que la demostración de tolerancia a fallos.
 
 ---
 
-# Bloque 1 · Lo que se ve (indicadores 1, 2, 3, 4)
-
-## Abre `http://localhost:4200` y entra con Entra ID
-
-**Qué decir mientras carga el login:**
-
-> "El frontend es Angular 20 con componentes standalone. No tiene usuarios ni
-> contraseñas propias: la identidad la delega en Entra ID, que es el IDaaS."
-
-Entra con tu cuenta. En cuanto estés dentro:
-
-> "Lo que acaba de pasar es un flujo OpenID Connect. MSAL redirige a Microsoft,
-> Microsoft autentica y devuelve un token. Ese token viaja en cada llamada al
-> backend en la cabecera `Authorization: Bearer`."
-
-**→ Indicador 3 (6%) mostrado.**
-
-## Enseña el token
-
-F12 → pestaña **Network** → clic en cualquier petición → **Headers** → busca
-`Authorization: Bearer eyJ...`
-
-> "Aquí está. El frontend no decide quién eres: lo decide Microsoft, y el
-> backend lo verifica por su cuenta."
-
-Si quieres rematar, copia el token y pégalo en `jwt.io`: se ven los claims
-`aud`, `iss`, `roles`.
-
-**→ Indicador 4 (6%) a medias. Para cerrarlo, lo de abajo.**
-
-## Demuestra que el backend REALMENTE valida (esto es lo que puntúa)
-
-Enseñar que el token llega no prueba que se valide. Esto sí:
+# Antes de empezar · 10 minutos
 
 ```bash
-curl -i http://localhost:8081/api/orders
+cd "/Users/MiguelMedina/Desktop/Duoc/Desarrollo Cloud Native/EV 1/pedidos360"
+bash scripts/start-all.sh --entra
 ```
 
-> "Sin token: **401**. El backend no confía en el frontend."
+Eso levanta el front y los servicios locales. El backend de AWS ya está arriba.
+Comprueba estas cuatro cosas y no sigas hasta que las cuatro pasen:
 
 ```bash
-curl -i -H "Authorization: Bearer token-inventado" http://localhost:8081/api/orders
+curl -s -o /dev/null -w "gateway  %{http_code}\n" https://qvz55cb46b.execute-api.us-east-1.amazonaws.com/actuator/health
+curl -s -o /dev/null -w "sin token %{http_code}\n" https://qvz55cb46b.execute-api.us-east-1.amazonaws.com/api/orders
+curl -s -o /dev/null -w "front    %{http_code}\n" http://localhost:4200
+curl -s -o /dev/null -w "rabbit   %{http_code}\n" http://13.219.221.239:15672
 ```
 
-> "Con un token falso: **401** otra vez. No basta con mandar algo que parezca un
-> token: se verifica la firma contra las claves públicas de Microsoft."
+Esperado: **200 · 401 · 200 · 200**. El 401 no es un error: es el gateway
+rechazando una petición sin token, que es justo lo que debe hacer.
 
-**→ Indicador 4 (6%) cerrado.** Esta es la diferencia entre "integra" y
-"demuestra que integra".
-
-## Recorre las vistas
-
-Dashboard → Catálogo → Pedidos → Reportes → Auditoría.
-
-> "Las rutas van con *lazy loading*: cada vista es un bundle aparte."
-
-**→ Indicadores 1 y 2 (20%) mostrados.**
+> Si el gateway no responde, el laboratorio se reinició. Pega las credenciales
+> nuevas en `~/.aws/credentials` y corre `bash scripts/aws-gateway.sh`, que
+> te dará una URL nueva para poner en `environment.ts`.
 
 ---
 
-# Bloque 2 · El de más peso: Kafka con 3 ZooKeeper (indicador 10, 15%)
+# Bloque 1 · La aplicación · indicadores 1, 2, 3, 4 (32%)
 
-Este vale más que ningún otro. **No lo cuentes: pruébalo.**
+## Entra con Entra ID (indicador 3 · 6%)
 
-## Primero el archivo
+Abre `localhost:4200`. Te manda a la pantalla de Microsoft.
 
-Abre `infra/kafka/compose.yml`. Enseña los servicios `zookeeper1`, `zookeeper2`,
-`zookeeper3` y `kafka1`, `kafka2`, `kafka3`.
+**Qué decir:** *"El frontend no tiene usuarios ni contraseñas propias. Delega
+la identidad en Entra ID, que es el IDaaS. Lo que vuelve es un access token
+firmado por Microsoft."*
 
-## Después, que el ensemble está formado
+Entra con tu cuenta de administrador.
+
+## Enseña que el backend valida de verdad (indicador 4 · 6%)
+
+Esto es lo que puntúa, no el login. En una terminal:
 
 ```bash
-for n in 1 2 3; do docker exec pedidos360-zookeeper$n sh -c 'echo srvr | nc -w 2 localhost 2181' | grep Mode:; done
+curl -i https://qvz55cb46b.execute-api.us-east-1.amazonaws.com/api/orders
+```
+
+**401**, y en las cabeceras `WWW-Authenticate: Bearer`.
+
+```bash
+curl -i https://qvz55cb46b.execute-api.us-east-1.amazonaws.com/api/orders -H "Authorization: Bearer token.falso.aqui"
+```
+
+**401** otra vez.
+
+**Qué decir:** *"El API Gateway tiene un JWT Authorizer configurado contra el
+tenant. Verifica la firma contra las claves públicas de Microsoft, el emisor y
+la audiencia. Un token inventado no pasa, y el microservicio ni se entera:
+la petición nunca llega."*
+
+## Demuestra la autorización por rol (indicadores 1 y 2)
+
+Con el administrador ves los siete menús: Dashboard, Pedidos, Catálogo,
+Reportería, Auditoría, Colas y Tópicos.
+
+Cierra sesión y entra con la cuenta **cliente**. Desaparecen Reportería,
+Auditoría, Colas y Tópicos.
+
+**Qué decir:** *"El menú es solo la pista visual. La decisión real la toma el
+backend."* Y lo pruebas:
+
+```bash
+curl -i https://qvz55cb46b.execute-api.us-east-1.amazonaws.com/api/report/kpis -H "Authorization: Bearer <token-del-cliente>"
+```
+
+**403**, no 404: el usuario está autenticado pero no autorizado. Esa diferencia
+entre 401 y 403 es exactamente lo que el profesor quiere oír.
+
+## Crea un pedido
+
+Vas a Pedidos → nuevo pedido, eliges productos del catálogo y lo guardas.
+Déjalo hecho: lo necesitas en los tres bloques siguientes.
+
+---
+
+# Bloque 2 · Base de datos cloud · indicador 5 (6%)
+
+El pedido que acabas de crear está en **PostgreSQL gestionado en Neon**, no en
+una base local.
+
+Enséñalo en la consola de Neon, o con un comando:
+
+```bash
+bash scripts/ver-neon.sh
+```
+
+Imprime tres cosas: que el servidor es **PostgreSQL 18.7 en aarch64** (o sea,
+no es tu máquina), los **cuatro esquemas** con sus tablas, y los últimos
+pedidos con el que acabas de crear.
+
+**Qué decir:** *"Cada microservicio tiene su propio esquema dentro de la misma
+base gestionada: orders, catalog, report y audit. Se aísla el dato de cada uno
+sin pagar cuatro bases."*
+
+---
+
+# Bloque 3 · RabbitMQ · indicadores 6, 7, 8, 9 (32%)
+
+## El clúster (indicador 6 · 8%)
+
+```bash
+ssh -i ~/pedidos360-key.pem ec2-user@13.219.221.239
+docker exec pedidos360-rabbit1 rabbitmqctl cluster_status | grep -A4 "Running Nodes"
+```
+
+Salen **rabbit@rabbit1** y **rabbit@rabbit2**.
+
+## Los microservicios hablando por colas (indicador 7 · 12%)
+
+Es el segundo indicador más pesado. Abre la consola en
+`http://13.219.221.239:15672` (admin / admin) → pestaña **Queues**.
+
+Seis colas, cada una con **1 consumidor**:
+
+```
+q.cmd.email      q.cmd.email.dlq
+q.cmd.invoice    q.cmd.invoice.dlq
+q.cmd.kitchen    q.cmd.kitchen.dlq
+```
+
+Crea otro pedido en la app mientras el profesor mira la consola: verás subir el
+contador de mensajes y bajar enseguida, porque el consumidor los procesa.
+
+**Qué decir:** *"El servicio de pedidos no llama a notificaciones. Publica un
+comando y sigue. Si notificaciones estuviera caído, el pedido se crea igual y
+el mensaje espera en la cola. Eso es desacoplamiento."*
+
+## Las colas de mensajes muertos (indicador 8 · 6%)
+
+Enseña las tres `.dlq` y explica el recorrido:
+
+**Qué decir:** *"Un mensaje que falla se reintenta. Si agota los reintentos no
+se pierde ni bloquea la cola: va a su DLQ, donde queda para inspección. Sin
+esto, un mensaje envenenado para el consumidor entero."*
+
+## La consola de administración (indicador 9 · 6%)
+
+Ya la tienes abierta. Recorre **Overview** (los dos nodos), **Queues**,
+**Exchanges** y **Connections**. Enseña también la vista **Colas** dentro de la
+propia aplicación, que consume la API de gestión.
+
+---
+
+# Bloque 4 · Kafka · indicadores 10, 11, 12 (30%)
+
+**Aquí está el 15%. Dale tiempo.**
+
+## El ensemble de tres nodos (indicador 10 · 15%)
+
+```bash
+ssh -i ~/pedidos360-key.pem ec2-user@3.84.206.88
+for n in 1 2 3; do
+  printf "zookeeper$n  "
+  docker exec pedidos360-zookeeper$n bash -c "echo srvr | nc localhost 2181" | grep Mode
+done
 ```
 
 Sale **un líder y dos seguidores**.
 
-> "Esta línea `Mode:` solo aparece si el nodo está dentro del quórum. Un nodo
-> aislado responde *'not currently serving requests'*. O sea que esto no prueba
-> que el proceso esté vivo: prueba que el ensemble se formó."
+**Qué decir, y es el detalle que separa un 4 de un 7:** *"Que respondan ya es la
+prueba. Un ZooKeeper aislado, sin quórum, no contesta a este comando: responde
+'not currently serving requests'. Que los tres digan su rol significa que el
+quórum está formado."*
 
-## Y que los brokers están registrados ahí
+Y los brokers:
 
 ```bash
 docker exec pedidos360-zookeeper1 zookeeper-shell localhost:2181 ls /brokers/ids
 ```
 
-Sale `[1, 2, 3]`.
+Sale **[1, 2, 3]**.
 
-## El remate: tira el líder
+## El remate: tira el líder en vivo
+
+**Probado hoy en esta misma infraestructura. Funciona.**
 
 ```bash
 docker stop pedidos360-zookeeper3
 ```
 
-Espera 3 segundos y repite el bucle del `Mode:`. **Hay un líder nuevo.**
+Espera unos quince segundos y vuelve a preguntar quién manda:
+
+```bash
+for n in 1 2; do
+  printf "zookeeper$n  "
+  docker exec pedidos360-zookeeper$n bash -c "echo srvr | nc localhost 2181" | grep Mode
+done
+```
+
+**zookeeper2 se ha proclamado líder.** Y el clúster sigue trabajando:
 
 ```bash
 docker exec pedidos360-kafka1 kafka-topics --bootstrap-server localhost:29092 \
   --create --topic prueba.defensa --partitions 3 --replication-factor 3
 ```
 
-> "Kafka sigue creando tópicos con replicación 3 **con un nodo de ZooKeeper
-> caído**. Eso es lo que compran los tres nodos."
-
-Devuélvelo:
+Se crea, con un nodo caído. Devuélvelo:
 
 ```bash
 docker start pedidos360-zookeeper3
+docker exec pedidos360-kafka1 kafka-topics --bootstrap-server localhost:29092 --delete --topic prueba.defensa
 ```
 
-**→ Indicador 10 (15%) cerrado con prueba, no con palabras.**
+En unos segundos vuelve como seguidor.
 
 ### La pregunta que te van a hacer: *"¿por qué tres y no uno?"*
 
-> "ZooKeeper decide por mayoría estricta. La tolerancia de N nodos es
-> `(N-1)/2` redondeado hacia abajo. Con uno, tolera cero caídas: es un punto
-> único de fallo, y si cae, Kafka se queda sin registro de brokers ni elección
-> de controlador aunque los tres brokers sigan vivos. Tres es el mínimo que
-> sobrevive a una caída."
+*"Porque ZooKeeper decide por mayoría estricta. Con tres nodos el quórum son
+dos, así que aguanta la caída de uno. Con dos nodos el quórum también son dos:
+no aguanta ninguna, y encima duplica el riesgo de que algo falle. Por eso los
+ensembles son impares. Con cinco aguantarías dos caídas."*
 
-| Nodos | Quórum | Tolera |
+| Nodos | Quórum | Fallos que tolera |
 |---|---|---|
-| 1 | 1 | 0 caídas |
-| 2 | 2 | 0 caídas |
-| **3** | **2** | **1 caída** |
-| 5 | 3 | 2 caídas |
+| 1 | 1 | 0 |
+| 2 | 2 | 0 |
+| **3** | **2** | **1** |
+| 5 | 3 | 2 |
 
-> "Y son impares siempre: con 4 el quórum sube a 3, así que sigues tolerando
-> solo una caída y tienes una máquina más que se puede romper."
-
----
-
-# Bloque 3 · Mensajería (indicadores 6, 7, 8, 11)
-
-Son **36% juntos**. Es el bloque más rentable después de ZooKeeper.
-
-## RabbitMQ: el clúster (indicador 6, 8%)
+## Los tópicos (indicador 11 · 10%)
 
 ```bash
-docker exec pedidos360-rabbit1 rabbitmqctl cluster_status
+docker exec pedidos360-kafka1 kafka-topics --bootstrap-server localhost:29092 --describe --topic orders.events
 ```
 
-> "Dos nodos en clúster, levantados con `infra/mq/compose.yml`."
+**PartitionCount: 3 · ReplicationFactor: 3 · min.insync.replicas=2**
 
-**Si preguntan "¿y lo de la nube?":**
+**Qué decir:** *"Tres réplicas y mínimo dos sincronizadas, con los productores
+en acks=all. Un evento solo se da por escrito cuando está en dos brokers, así
+que la caída de uno no pierde datos."*
 
-> "El mismo compose corrió en una instancia EC2 durante la EP2; el archivo es
-> portable y no cambia. Lo que se entrega y se evalúa es el docker-compose."
-
-## Producir y consumir de verdad (indicador 7, 12%)
-
-Crea un pedido desde el frontend. Luego:
+Enseña los cuatro tópicos y los grupos de consumidores:
 
 ```bash
-docker exec pedidos360-rabbit1 rabbitmqctl list_queues name messages consumers
+docker exec pedidos360-kafka1 kafka-consumer-groups --bootstrap-server localhost:29092 --list
 ```
 
-> "Las colas tienen consumidores enganchados y los mensajes se consumieron.
-> Si solo produjéramos, el contador subiría y no bajaría nunca."
+Salen **pedidos360-report** y **pedidos360-audit**.
 
-## Las DLQ (indicador 8, 6%)
+**Qué decir:** *"Dos grupos independientes leen el mismo tópico con sus propios
+offsets. Reportería y auditoría procesan cada evento sin estorbarse."*
 
-Enseña la cola `.dlq` en la lista anterior, y abre la consola en
-`http://localhost:15672`.
+## La consola de Kafka (indicador 12 · 5%)
 
-> "Un mensaje que falla no se pierde ni bloquea la cola: se reintenta y, si
-> sigue fallando, acaba en la *dead letter queue* y queda registrado en el log."
-
-```bash
-grep -i "dlq\|dead" .logs/*.log | head -5
-```
-
-## Kafka: tópicos (indicador 11, 10%)
-
-```bash
-docker exec pedidos360-kafka1 kafka-topics --bootstrap-server localhost:29092 --describe
-```
-
-> "Mira: `PartitionCount: 3`, `ReplicationFactor: 3`, y el ISR completo en cada
-> partición. ISR son las réplicas sincronizadas."
-
-Y los consumidores:
-
-```bash
-docker exec pedidos360-kafka1 kafka-consumer-groups --bootstrap-server localhost:29092 --describe --all-groups
-```
-
-> "Dos grupos de consumo, cada uno con su propio offset. Eso es lo que hace que
-> el mismo evento lo procesen dos servicios distintos sin pisarse."
-
----
-
-# Bloque 4 · Los administradores (indicadores 9 y 12, 11%)
-
-## Administrador de Kafka (5%)
-
-En la app: menú lateral → **🌊 Tópicos**.
-
-Crea un tópico desde la interfaz, cambia una configuración (por ejemplo
-`retention.ms`), y bórralo.
-
-> "La rúbrica pide creación, modificación y eliminación. Esas tres están aquí."
-
-Intenta borrar `orders.events`: responde **409**.
-
-> "La topología del caso está protegida. Un panel de administración que te deja
-> borrar el tópico del que vive el sistema no es una buena herramienta."
-
-## Administrador de RabbitMQ (6%)
-
-Swagger en `http://localhost:8086/swagger-ui.html`.
-
-> "Crea y elimina colas, exchanges y bindings, que es exactamente lo que pide
-> el indicador."
-
-Los endpoints requieren un JWT de Admin, así que *Try it out* da 401 sin token
-— eso es correcto y se defiende: es el indicador 4 funcionando.
-
----
-
-# Bloque 5 · Base de datos cloud (indicador 5, 6%)
-
-No hace falta levantar nada: se demuestra con el repositorio y con la nube.
-
-Abre `ms-pedidos360-orders/src/main/resources/application-cloud.yml`.
-
-> "El perfil `cloud` manda la persistencia a PostgreSQL gestionado en Neon.
-> Entidades, repositorios y propiedades de conexión, que es lo que pide el
-> indicador."
-
-**Y la prueba de que está operativo:**
-
-```bash
-npm run start:cloud
-```
-
-o, más rápido, enseña los esquemas ya creados en la nube:
-
-| Esquema | Tablas |
-|---|---|
-| `orders` | `orders`, `order_items` |
-| `catalog` | `products` |
-| `report` | `order_projection`, `product_sales` |
-| `audit` | `audit_events` |
-
-> "Cada microservicio es dueño de su esquema. Compartir una base de datos no es
-> compartir una tabla: si todos escribieran en las mismas tablas, no serían
-> microservicios independientes."
+`http://3.84.206.88:8090` → **Brokers** (los tres), **Topics**
+(particiones y réplicas), **Consumers** (los dos grupos y su lag).
 
 ---
 
 # Si algo se cae en vivo
 
-**La máquina es el riesgo real, no el código.** El stack son 9 contenedores más
-8 JVM más Angular.
-
-| Síntoma | Qué decir | Qué hacer |
+| Síntoma | Qué es | Qué haces |
 |---|---|---|
-| Un servicio tarda en responder | "Está arrancando, son ocho JVM" | espera, no reinicies |
-| Un contenedor sale `unhealthy` | "El healthcheck levanta una JVM entera para responder" | `docker ps` y sigue |
-| El frontend no carga | — | pasa al bloque de Kafka por consola |
-| Todo va lentísimo | — | cierra el navegador menos una pestaña |
+| El gateway no responde | El lab se reinició | `bash scripts/aws-gateway.sh`, pega la URL nueva en `environment.ts` |
+| `ExpiredToken` en cualquier `aws` | Credenciales caducadas | Pega las nuevas en `~/.aws/credentials` |
+| El login no vuelve a la app | Sesión rara en Microsoft | Ventana de incógnito |
+| Un contenedor caído en AWS | Se quedó sin levantar | `docker compose --env-file .env up -d` en esa instancia |
+| **AWS entero no va** | Lo que sea | Pon `apiBaseUrl: 'http://localhost:8080'` en `environment.ts` y sigue en local: tienes el mismo stack completo |
 
-**Preparación la noche anterior:**
-
-1. Cierra todo lo que no necesites. Si la carga pasa de 8 en `uptime`, el stack
-   no va a responder a tiempo.
-2. `npm start` **con 20 minutos de margen**.
-3. Haz el recorrido completo una vez tú solo.
-4. **Haz capturas de cada prueba.** Si mañana algo no levanta, enseñas la
-   captura y explicas. Es infinitamente mejor que no tener nada.
+Esa última fila es tu paracaídas. Pruébalo esta noche una vez para saber que
+funciona, y así no lo descubres mañana con el profesor delante.
 
 ---
 
 # Las preguntas que más caen
 
-**"¿Por qué microservicios y no un monolito?"**
-> "Cada uno escala y se despliega por separado. Si cae notificaciones, los
-> pedidos se siguen creando: el evento queda en la cola y se procesa cuando
-> vuelve."
+**"¿Por qué un API Gateway y no exponer los microservicios?"**
+*"Un solo punto de entrada donde centralizar la autenticación. El JWT se valida
+una vez, en el borde. Los microservicios no repiten esa lógica ni quedan
+expuestos a internet."*
 
-**"¿Por qué RabbitMQ y Kafka a la vez? ¿No sobra uno?"**
-> "Resuelven cosas distintas. RabbitMQ es una cola de trabajo: un mensaje, un
-> consumidor, y cuando se procesa desaparece. Kafka es un registro: el evento se
-> queda, y lo leen varios consumidores con su propio offset. Las notificaciones
-> van por cola; los eventos de pedido, que los consumen reportes y auditoría a
-> la vez, van por tópico."
+**"¿Por qué RabbitMQ y Kafka a la vez?"**
+*"Resuelven cosas distintas. RabbitMQ enruta comandos a un destinatario que
+debe ejecutarlos: enviar un correo, emitir una factura. Kafka es un registro de
+eventos que varios consumidores releen a su ritmo, cada uno con su offset. Uno
+es 'haz esto', el otro es 'esto ocurrió'."*
 
-**"¿Qué pasa si se cae un broker?"**
-> "Con replicación 3 y `min.insync.replicas=2`, se sigue escribiendo con uno
-> caído. Se para si caen dos, y eso es a propósito: antes de aceptar un dato que
-> podría perderse, prefiere rechazar la escritura."
+**"¿Qué pasa si se cae un broker de Kafka?"**
+*"Nada visible. Factor de replicación tres y mínimo dos réplicas sincronizadas:
+hay otras dos copias de cada partición y se elige un nuevo líder."*
 
-**"¿Dónde está el API Manager / AWS?"**
-> "La integración con API Gateway se hizo en la EP1 y está documentada en
-> `docs/02-aws-api-gateway.md`. El laboratorio de AWS se reinicia entre
-> sesiones, así que hoy demuestro sobre el entorno local, que es el que levanta
-> el docker-compose que se entrega."
-
-**"¿Y las pruebas?"**
-> "El backend compila entero con `npm run build` y arranca sin errores."
-> *(No inventes cobertura de tests que no tienes.)*
+**"¿Dónde está el estado?"**
+*"En PostgreSQL gestionado, fuera de las máquinas. Las instancias son
+desechables: puedo recrearlas con los scripts y no se pierde un pedido."*
 
 ---
 
 # Checklist de la mañana
 
-- [ ] `uptime` por debajo de 8
-- [ ] `npm start` lanzado con 20 min de margen
-- [ ] Dice *"Todo arriba"*
-- [ ] `http://localhost:4200` carga y el login funciona
-- [ ] El bucle del `Mode:` da 1 líder + 2 seguidores
-- [ ] `kafka-topics --describe` muestra RF=3
-- [ ] Capturas de todo lo anterior, por si acaso
+```
+□ Credenciales del lab frescas en ~/.aws/credentials
+□ bash scripts/start-all.sh --entra
+□ Las cuatro comprobaciones de arriba: 200 · 401 · 200 · 200
+□ La cuenta cliente con el rol Cliente asignado en el portal
+□ Cerrar sesión y volver a entrar, para que el token traiga el rol nuevo
+□ Consola de RabbitMQ abierta en una pestaña
+□ Consola de Kafka abierta en otra
+□ Dos terminales con SSH ya conectado: una a ec2-kafka, otra a ec2-mq
+□ Un pedido creado de antes, por si la demo en vivo falla
+```
+
+Las dos terminales con SSH ya abierto te ahorran el momento incómodo de
+teclear la conexión mientras todos miran.

@@ -50,7 +50,7 @@ else
 fi
 
 # ------------------------------------------------------------- 3 · Brokers
-paso "Levantando Kafka (ZooKeeper + 3 brokers + Kafka UI)"
+paso "Levantando Kafka (ensemble de 3 ZooKeeper + 3 brokers + Kafka UI)"
 docker compose -f infra/kafka/compose.yml up -d
 
 paso "Levantando RabbitMQ (clúster de 2 nodos)"

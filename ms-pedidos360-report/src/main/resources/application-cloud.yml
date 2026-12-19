@@ -2,8 +2,15 @@
 # Perfil "cloud" de ms-pedidos360-report
 #
 # La persistencia deja de ser H2 en memoria y pasa a PostgreSQL gestionado
-# (Neon). Se activa con  SPRING_PROFILES_ACTIVE=cloud  y no toca el perfil dev,
-# que sigue usando H2 para poder trabajar sin red.
+# (Neon). Se activa SUMANDO el perfil a los que ya haya:
+#
+#   SPRING_PROFILES_ACTIVE=dev,cloud      (o azure,cloud)
+#
+# Los perfiles de Spring se suman, no se reemplazan. Este perfil solo cambia el
+# datasource; el perfil base sigue aportando el resto. Poniendo "cloud" a secas
+# se expulsa a dev, y con el se va el decodificador JWT @Profile("dev") y el
+# issuer-uri que solo existe bajo el perfil azure: el servicio no arranca.
+# El perfil dev queda intacto y sigue usando H2, para poder trabajar sin red.
 #
 # Las credenciales NO viven en el repositorio: se leen del entorno.
 #

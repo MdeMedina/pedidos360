@@ -117,8 +117,12 @@ if [ "$PERFIL" = "cloud" ]; then
   # shellcheck disable=SC1090
   . "$ENV_CLOUD"
   set +a
-  export SPRING_PROFILES_ACTIVE=cloud
-  ok "Perfil cloud: la persistencia va a PostgreSQL gestionado"
+  # Los perfiles de Spring se SUMAN, no se reemplazan. "cloud" solo cambia el
+  # datasource; el perfil base sigue aportando lo demas. Poniendo cloud a secas
+  # se expulsa a dev, y con el se va el decodificador JWT @Profile("dev") y el
+  # issuer-uri que solo existe bajo el perfil azure: el servicio no arranca.
+  export SPRING_PROFILES_ACTIVE="${SPRING_PROFILES_ACTIVE:-dev},cloud"
+  ok "Perfiles activos: $SPRING_PROFILES_ACTIVE (persistencia en PostgreSQL gestionado)"
 fi
 
 paso "Compilando y arrancando los 8 microservicios (mensajeria activada)"

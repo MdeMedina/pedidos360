@@ -16,5 +16,9 @@
     "smoke": "bash scripts/smoke-test.sh",
     "logs": "tail -f .logs/bff.log .logs/orders.log .logs/report.log .logs/audit.log",
     "estado": "docker ps --filter name=pedidos360 --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'"
+  },
+  "dependencies": {
+    "@neon/config": "^1.18.1",
+    "@neon/env": "^2.1.30"
   }
 }

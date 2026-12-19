@@ -31,3 +31,4 @@ infra/apps/.env.cloud
 
 # Paquete de despliegue
 dist-ec2/
+.neon

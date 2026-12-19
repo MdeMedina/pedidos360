@@ -9,7 +9,7 @@ Todo lo que aparece aquí se probó y funcionó; no hay ningún paso a ciegas.
 |---|---|
 | La aplicación | http://localhost:4200 |
 | API Gateway (AWS) | https://qvz55cb46b.execute-api.us-east-1.amazonaws.com |
-| Consola de RabbitMQ | http://13.219.221.239:15672 · admin / admin |
+| Consola de RabbitMQ | http://13.219.221.239:15672 · **pedidos360 / pedidos360** |
 | Consola de Kafka | http://3.84.206.88:8090 |
 | Entrar a ec2-kafka | `ssh -i ~/pedidos360-key.pem ec2-user@3.84.206.88` |
 | Entrar a ec2-mq | `ssh -i ~/pedidos360-key.pem ec2-user@13.219.221.239` |
@@ -53,7 +53,7 @@ curl -s -o /dev/null -w "front    %{http_code}\n" http://localhost:4200
 curl -s -o /dev/null -w "rabbit   %{http_code}\n" http://13.219.221.239:15672
 ```
 
-Esperado: **200 · 401 · 200 · 200**. El 401 no es un error: es el gateway
+Esperado: **200 · 401 · 200 · 200 · 200**. El 401 no es un error: es el gateway
 rechazando una petición sin token, que es justo lo que debe hacer.
 
 > Si el gateway no responde, el laboratorio se reinició. Pega las credenciales
@@ -155,7 +155,7 @@ Salen **rabbit@rabbit1** y **rabbit@rabbit2**.
 ## Los microservicios hablando por colas (indicador 7 · 12%)
 
 Es el segundo indicador más pesado. Abre la consola en
-`http://13.219.221.239:15672` (admin / admin) → pestaña **Queues**.
+`http://13.219.221.239:15672` (**pedidos360 / pedidos360**) → pestaña **Queues**.
 
 Seis colas, cada una con **1 consumidor**:
 
@@ -182,9 +182,26 @@ esto, un mensaje envenenado para el consumidor entero."*
 
 ## La consola de administración (indicador 9 · 6%)
 
-Ya la tienes abierta. Recorre **Overview** (los dos nodos), **Queues**,
-**Exchanges** y **Connections**. Enseña también la vista **Colas** dentro de la
-propia aplicación, que consume la API de gestión.
+`http://13.219.221.239:15672` · usuario **pedidos360**, clave **pedidos360**.
+
+> No es admin/admin. Son las credenciales de `RABBITMQ_DEFAULT_USER` del
+> compose, las mismas que usan los microservicios para conectarse.
+
+Recorrido, en este orden:
+
+| Pestaña | Qué señalar |
+|---|---|
+| **Overview** | Abajo, **Nodes**: `rabbit@rabbit1` y `rabbit@rabbit2`, los dos en verde. Ahí se ve el clúster de un vistazo |
+| **Connections** | Una conexión por microservicio productor o consumidor |
+| **Exchanges** | El exchange de comandos y sus bindings a las tres colas |
+| **Queues** | Las seis colas con su columna **Consumers** a 1 |
+
+El momento bueno: deja **Queues** abierto, crea un pedido en la app y que el
+profesor vea subir y bajar el contador en vivo.
+
+Enseña también la vista **Colas** dentro de tu propia aplicación: consume la
+API de gestión de RabbitMQ, así que demuestras que la integraste, no que
+abriste una consola ajena.
 
 ---
 
@@ -289,8 +306,25 @@ offsets. Reportería y auditoría procesan cada evento sin estorbarse."*
 
 ## La consola de Kafka (indicador 12 · 5%)
 
-`http://3.84.206.88:8090` → **Brokers** (los tres), **Topics**
-(particiones y réplicas), **Consumers** (los dos grupos y su lag).
+`http://3.84.206.88:8090` · sin contraseña.
+
+Verificado hoy: el clúster aparece como **online**, con **3 brokers** y
+**62 particiones en línea**.
+
+| Pestaña | Qué señalar |
+|---|---|
+| **Dashboard** | El clúster `pedidos360` en **Online**, con 3 brokers |
+| **Brokers** | Los tres, con su reparto de particiones |
+| **Topics** | `orders.events` y `audit.timeline` con sus dos `.DLT` |
+| → entra en `orders.events` | **Partitions 3 · Replication Factor 3**, y cada partición con su líder y sus réplicas |
+| **Consumers** | `pedidos360-report` y `pedidos360-audit`, cada uno con su lag |
+
+El remate de esta pantalla: *"Dos grupos leen el mismo tópico con offsets
+independientes. Si reportería se cae y vuelve, retoma donde iba sin afectar a
+auditoría."*
+
+Si creas un pedido con **Topics → orders.events → Messages** abierto, el
+evento aparece ahí mismo.
 
 ---
 

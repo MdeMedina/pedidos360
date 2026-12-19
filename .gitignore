@@ -35,3 +35,6 @@ dist-ec2/
 
 # Paquete de entrega (se regenera con git archive)
 ENTREGA-*/
+
+# Estado del laboratorio de AWS: IDs de instancia, IPs y ruta de la clave .pem
+.aws-pedidos360.env

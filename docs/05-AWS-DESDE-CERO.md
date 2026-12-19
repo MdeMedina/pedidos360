@@ -19,23 +19,31 @@ de EC2 y mira **Instances**:
 ### Ruta rápida (las instancias existen y están detenidas)
 
 1. Selecciona las tres → **Instance state → Start**.
-2. **Las IP privadas cambian.** Vuelve a anotar las de `ec2-mq` y `ec2-kafka`
-   (**G** y **H**). La pública de `ec2-apps` solo se mantiene si tiene IP
-   elástica asociada; si no, también cambió y hay que rehacer la integración
-   del gateway (paso D.2).
-3. Los contenedores **no arrancan solos** salvo que tengan `restart`. Entra por
-   SSH a cada una y levántalos:
+2. **Las IP privadas NO cambian.** La IP privada primaria queda fijada a la
+   instancia mientras esta exista: un stop/start la conserva. Solo cambia si la
+   instancia se **termina** (y entonces el lab se reseteó: ve a la guía completa).
+   Asi que el `.env` de `ec2-apps` y los *advertised listeners* de `ec2-kafka`
+   siguen siendo validos. **No hay que rehacer el `sed` ni el `.env`.**
+3. **La IP publica SI cambia**, salvo que sea elastica. `ec2-apps` tiene una
+   asociada, asi que la integracion del gateway sigue apuntando bien. Las de
+   `ec2-mq` y `ec2-kafka` cambiaran, pero solo las usas tu para entrar por SSH:
+   vuelve a leerlas y actualiza `.aws-pedidos360.env`.
+4. Los contenedores **no arrancan solos** salvo que tengan `restart`. Entra por
+   SSH a cada una y levantalos:
    ```bash
    ssh -i ~/<clave>.pem ec2-user@<IP>
    docker compose -f compose.yml up -d
    ```
-4. En `ec2-kafka` hay que **repetir el `sed`** del paso C.2 con la IP privada
-   nueva, y en `ec2-apps` **actualizar el `.env`** con las G y H nuevas.
+   En `ec2-apps` el compose necesita su archivo de entorno:
+   ```bash
+   cd pedidos360 && docker compose --env-file .env up -d
+   ```
 5. Verifica con el paso C.4 y el D.6.
 
-> Lo que casi siempre se olvida: las IP privadas cambiaron, así que el `.env` de
-> `ec2-apps` apunta a máquinas que ya no existen. Los servicios arrancan igual
-> y fallan al conectar.
+> Lo que de verdad se rompe en un stop/start no son las IP privadas, sino el
+> **token del lab**, que caduca en horas. Si `aws sts get-caller-identity` da
+> `ExpiredToken`, pega las credenciales nuevas en `~/.aws/credentials` antes de
+> tocar nada.
 
 ---
 

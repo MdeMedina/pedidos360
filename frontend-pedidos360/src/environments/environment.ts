@@ -22,7 +22,13 @@ export const environment = {
    * (apuntar al BFF directo se saltaria el JWT Authorizer).
    */
   // API Gateway, NO el BFF directo: apuntar al BFF se saltaria el JWT Authorizer.
-  apiBaseUrl: 'https://9owu4w9iml.execute-api.us-east-1.amazonaws.com',
+  //
+  // Esta URL CAMBIA cada vez que se resetea el laboratorio de AWS Academy.
+  // Para regenerarla:  bash scripts/aws-gateway.sh
+  //
+  // Para trabajar sin AWS, pon aqui 'http://localhost:8080' y levanta el
+  // backend con  npm run start:entra  (perfil azure, CORS servido por la app).
+  apiBaseUrl: 'https://qvz55cb46b.execute-api.us-east-1.amazonaws.com',
 
   msal: {
     /** Application (client) ID del registro SPA "pedidos360-spa". */

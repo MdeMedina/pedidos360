@@ -19,10 +19,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-# --cloud manda la persistencia a PostgreSQL gestionado (Neon) en vez de H2.
+# --cloud  manda la persistencia a PostgreSQL gestionado (Neon) en vez de H2.
+# --entra  activa el perfil azure: el backend valida los JWT REALES de Entra ID
+#          contra las claves publicas de Microsoft, en vez de los tokens de
+#          demo que emite /dev/token.
 PERFIL="dev"
+ENTRA="no"
 for arg in "$@"; do
-  if [ "$arg" = "--cloud" ]; then PERFIL="cloud"; fi
+  case "$arg" in
+    --cloud) PERFIL="cloud" ;;
+    --entra) ENTRA="si" ;;
+  esac
 done
 
 azul=$'\033[1;36m'; verde=$'\033[1;32m'; rojo=$'\033[1;31m'; gris=$'\033[0;90m'; fin=$'\033[0m'
@@ -123,6 +130,19 @@ if [ "$PERFIL" = "cloud" ]; then
   # issuer-uri que solo existe bajo el perfil azure: el servicio no arranca.
   export SPRING_PROFILES_ACTIVE="${SPRING_PROFILES_ACTIVE:-dev},cloud"
   ok "Perfiles activos: $SPRING_PROFILES_ACTIVE (persistencia en PostgreSQL gestionado)"
+fi
+
+# Perfil azure para el login real. NO se carga infra/apps/.env: ese archivo es
+# para el despliegue en EC2 y trae direcciones privadas de AWS y
+# PEDIDOS360_CORS_ENABLED=false. En local no hay gateway que ponga las
+# cabeceras CORS, asi que tienen que venir de la aplicacion.
+#
+# El resto de valores (issuer, audiencias, JWKS) ya traen el valor correcto por
+# defecto en los application.yml, asi que no hay nada mas que exportar.
+if [ "$ENTRA" = "si" ]; then
+  export SPRING_PROFILES_ACTIVE="azure"
+  export PEDIDOS360_CORS_ENABLED=true
+  ok "Perfil azure: login real contra Entra ID · CORS servido por la app"
 fi
 
 paso "Compilando y arrancando los 8 microservicios (mensajeria activada)"

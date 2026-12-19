@@ -15,7 +15,8 @@
     "front": "NG_CLI_ANALYTICS=false npm --prefix frontend-pedidos360 start",
     "smoke": "bash scripts/smoke-test.sh",
     "logs": "tail -f .logs/bff.log .logs/orders.log .logs/report.log .logs/audit.log",
-    "estado": "docker ps --filter name=pedidos360 --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'"
+    "estado": "docker ps --filter name=pedidos360 --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'",
+    "start:entra": "bash scripts/start-all.sh --entra"
   },
   "dependencies": {
     "@neon/config": "^1.18.1",

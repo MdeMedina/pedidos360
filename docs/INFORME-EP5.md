@@ -42,7 +42,8 @@ pedido caen en la misma partición y por lo tanto se consumen en orden.
 
 ## 2. Entorno (Docker)
 
-`infra/kafka/compose.yml` levanta ZooKeeper, **tres brokers** y Kafka UI.
+`infra/kafka/compose.yml` levanta un **ensemble de tres nodos de ZooKeeper**,
+**tres brokers** y Kafka UI.
 
 ```
 docker compose -f infra/kafka/compose.yml up -d
@@ -51,7 +52,7 @@ docker compose -f infra/kafka/compose.yml up -d
 Brokers registrados en ZooKeeper:
 
 ```
-$ docker exec pedidos360-zookeeper zookeeper-shell localhost:2181 ls /brokers/ids
+$ docker exec pedidos360-zookeeper1 zookeeper-shell localhost:2181 ls /brokers/ids
 [1, 2, 3]
 ```
 

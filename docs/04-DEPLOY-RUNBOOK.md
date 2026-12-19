@@ -397,7 +397,7 @@ grep ADVERTISED compose.yml          # confirma el cambio
 
 docker network create pedidos360-net 2>/dev/null || true
 docker compose -f compose.yml up -d
-docker compose -f compose.yml ps     # zookeeper y kafka en (healthy)
+docker compose -f compose.yml ps     # los 3 zookeeper y los 3 kafka en (healthy)
 ```
 
 ```bash

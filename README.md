@@ -243,18 +243,46 @@ Base: `/api/kafkaadmin` · todos los endpoints exigen rol **Admin**.
 
 La topología del Caso 0 está protegida: borrar `orders.events` responde **409**.
 
-## Clúster de tres brokers
+## Clúster: ensemble de tres ZooKeeper y tres brokers
 
-[`infra/kafka/compose.yml`](infra/kafka/compose.yml) levanta ZooKeeper, tres
-brokers y Kafka UI. Con un solo broker el factor de replicación solo puede ser
+[`infra/kafka/compose.yml`](infra/kafka/compose.yml) levanta un **ensemble de
+tres nodos de ZooKeeper**, **tres brokers** y Kafka UI.
+
+**Por qué tres brokers.** Con uno solo el factor de replicación solo puede ser
 1, y con RF=1 no hay tolerancia a fallos. Con tres, RF=3 y
 `min.insync.replicas=2`: el clúster sigue aceptando escrituras con un broker
 caído y solo se detiene si caen dos.
 
+**Por qué tres ZooKeeper.** ZooKeeper decide por quórum: necesita mayoría
+estricta de nodos vivos. La tolerancia de un ensemble de N nodos es
+`floor((N-1)/2)`, así que un nodo tolera cero caídas y es un punto único de
+fallo — si cae, Kafka se queda sin registro de brokers ni elección de
+controlador aunque los tres brokers sigan en pie. Tres es el mínimo que
+sobrevive a una caída, y por eso es el tamaño estándar. Los ensembles son
+siempre impares: un nodo par extra no sube la tolerancia y sí la probabilidad
+de que algo falle.
+
+| Nodos | Quórum | Tolera |
+|---|---|---|
+| 1 | 1 | 0 caídas |
+| 2 | 2 | 0 caídas |
+| **3** | **2** | **1 caída** |
+| 5 | 3 | 2 caídas |
+
 ```bash
 docker compose -f infra/kafka/compose.yml up -d
-docker exec pedidos360-kafka1 kafka-topics --bootstrap-server localhost:29092 --describe
+
+# Rol de cada nodo del ensemble: un leader y dos followers
+for n in 1 2 3; do
+  docker exec pedidos360-zookeeper$n sh -c 'echo srvr | nc -w 2 localhost 2181' | grep Mode:
+done
+
+# Los tres brokers registrados contra el ensemble
+docker exec pedidos360-zookeeper1 zookeeper-shell localhost:2181 ls /brokers/ids
 ```
+
+Comprobado matando al **líder** del ensemble: la reelección tarda ~1 s, y Kafka
+sigue creando tópicos con RF=3 mientras un nodo de ZooKeeper está caído.
 
 ---
 

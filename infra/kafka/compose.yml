@@ -21,6 +21,24 @@
 # Kafka moderno puede correr en KRaft y prescindir de el, pero el enunciado pide
 # explicitamente "Zookeeper y brokers". Ademas hace visible su rol: mantiene el
 # registro de brokers, elige el controlador y guarda los metadatos de particiones.
+#
+# POR QUE TRES NODOS DE ZOOKEEPER Y NO UNO
+#
+# ZooKeeper decide por QUORUM: necesita mayoria estricta de nodos vivos para
+# responder. Con un solo nodo no hay mayoria que perder — es un punto unico de
+# fallo, y si cae, el cluster entero de Kafka se queda sin registro de brokers
+# ni eleccion de controlador, aunque los tres brokers sigan en pie.
+#
+# La tolerancia de un ensemble de N nodos es floor((N-1)/2):
+#
+#   1 nodo  -> quorum 1 -> tolera 0 caidas
+#   2 nodos -> quorum 2 -> tolera 0 caidas  (por eso nadie usa 2)
+#   3 nodos -> quorum 2 -> tolera 1 caida
+#   5 nodos -> quorum 3 -> tolera 2 caidas
+#
+# Tres es el minimo que tolera una caida, y por eso es el tamano estandar. Los
+# ensembles siempre son impares: un nodo par extra no sube la tolerancia y si
+# aumenta la probabilidad de que algo falle.
 # ============================================================================
 name: pedidos360-kafka
 
@@ -28,10 +46,49 @@ name: pedidos360-kafka
 # de ZooKeeper o un factor de replicacion estuvieran copiados tres veces, el dia
 # que alguien cambie uno y no los otros el cluster arranca en un estado
 # inconsistente que no da error hasta mucho despues.
+# Lo que comparten los tres nodos del ensemble de ZooKeeper.
+x-zk-comun: &zk-comun
+  image: confluentinc/cp-zookeeper:7.6.1
+  networks:
+    - pedidos360-net
+  restart: unless-stopped
+  healthcheck:
+    # "srvr" devuelve "Mode: leader" o "Mode: follower" SOLO si el nodo forma
+    # parte del quorum. Un nodo aislado responde "This ZooKeeper instance is not
+    # currently serving requests" y no trae la linea Mode, asi que este
+    # healthcheck no comprueba que el proceso este vivo: comprueba que el
+    # ensemble se formo. Es justo lo que hace falta antes de arrancar Kafka.
+    test: ["CMD-SHELL", "echo srvr | nc -w 2 localhost 2181 | grep -q Mode"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+    start_period: 25s
+
+x-zk-env: &zk-env
+  ZOOKEEPER_CLIENT_PORT: 2181
+  ZOOKEEPER_TICK_TIME: 2000
+  # Margen, en ticks, para que un follower sincronice con el leader al arrancar
+  # (init) y durante la operacion (sync). Los de fabrica se quedan cortos en
+  # Docker, donde los tres nodos arrancan a la vez y compiten por CPU.
+  ZOOKEEPER_INIT_LIMIT: 10
+  ZOOKEEPER_SYNC_LIMIT: 5
+  # El ensemble entero, identico en los tres nodos. 2888 es el puerto de
+  # replicacion con el leader; 3888, el de la eleccion de leader.
+  # Ojo: la imagen de Confluent separa los servidores con ";", no con ",".
+  ZOOKEEPER_SERVERS: pedidos360-zookeeper1:2888:3888;pedidos360-zookeeper2:2888:3888;pedidos360-zookeeper3:2888:3888
+  # La imagen de Confluent solo habilita el comando de cuatro letras "srvr".
+  # "mntr" se anade para poder leer el estado del ensemble desde fuera.
+  KAFKA_OPTS: "-Dzookeeper.4lw.commands.whitelist=srvr,ruok,stat,mntr,conf"
+
 x-broker-comun: &broker-comun
   image: confluentinc/cp-kafka:7.6.1
+  # Los tres nodos, no uno: el broker arranca cuando el ensemble tiene quorum.
   depends_on:
-    zookeeper:
+    zookeeper1:
+      condition: service_healthy
+    zookeeper2:
+      condition: service_healthy
+    zookeeper3:
       condition: service_healthy
   networks:
     - pedidos360-net
@@ -44,7 +101,10 @@ x-broker-comun: &broker-comun
     start_period: 45s
 
 x-broker-env: &broker-env
-  KAFKA_ZOOKEEPER_CONNECT: pedidos360-zookeeper:2181
+  # Los tres nodos del ensemble, separados por coma. El cliente de ZooKeeper
+  # recorre la lista hasta encontrar uno que responda: con un solo nodo aqui,
+  # tener tres de nada serviria, porque el broker seguiria dependiendo de ese.
+  KAFKA_ZOOKEEPER_CONNECT: pedidos360-zookeeper1:2181,pedidos360-zookeeper2:2181,pedidos360-zookeeper3:2181
 
   # Dos listeners sobre el mismo broker:
   #   INTERNAL -> lo usan los microservicios dentro de la red Docker
@@ -82,28 +142,52 @@ x-broker-env: &broker-env
   KAFKA_HEAP_OPTS: "-Xmx512m -Xms256m"
 
 services:
-  zookeeper:
-    image: confluentinc/cp-zookeeper:7.6.1
-    container_name: pedidos360-zookeeper
-    hostname: pedidos360-zookeeper
+  # --------------------------------------------------------------- ZooKeeper
+  # Ensemble de tres nodos. ZOOKEEPER_SERVER_ID es lo unico que cambia entre
+  # ellos: la imagen lo escribe en el fichero "myid" del directorio de datos, y
+  # es como cada nodo sabe cual de los tres de ZOOKEEPER_SERVERS es el mismo.
+  # Los datos van a volumenes con nombre porque el id y el estado del ensemble
+  # tienen que sobrevivir a un reinicio del contenedor.
+  zookeeper1:
+    <<: *zk-comun
+    container_name: pedidos360-zookeeper1
+    hostname: pedidos360-zookeeper1
     environment:
-      ZOOKEEPER_CLIENT_PORT: 2181
-      ZOOKEEPER_TICK_TIME: 2000
-      # La imagen de Confluent solo habilita el comando de cuatro letras "srvr".
-      # Si se quiere usar "ruok" hay que anadirlo aqui explicitamente.
-      KAFKA_OPTS: "-Dzookeeper.4lw.commands.whitelist=srvr,ruok,stat"
+      <<: *zk-env
+      ZOOKEEPER_SERVER_ID: 1
     ports:
       - "2181:2181"
-    healthcheck:
-      test: ["CMD-SHELL", "echo srvr | nc -w 2 localhost 2181 | grep -q Mode"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 20s
-    networks:
-      - pedidos360-net
-    restart: unless-stopped
+    volumes:
+      - zk1-data:/var/lib/zookeeper/data
+      - zk1-log:/var/lib/zookeeper/log
 
+  zookeeper2:
+    <<: *zk-comun
+    container_name: pedidos360-zookeeper2
+    hostname: pedidos360-zookeeper2
+    environment:
+      <<: *zk-env
+      ZOOKEEPER_SERVER_ID: 2
+    ports:
+      - "2182:2181"
+    volumes:
+      - zk2-data:/var/lib/zookeeper/data
+      - zk2-log:/var/lib/zookeeper/log
+
+  zookeeper3:
+    <<: *zk-comun
+    container_name: pedidos360-zookeeper3
+    hostname: pedidos360-zookeeper3
+    environment:
+      <<: *zk-env
+      ZOOKEEPER_SERVER_ID: 3
+    ports:
+      - "2183:2181"
+    volumes:
+      - zk3-data:/var/lib/zookeeper/data
+      - zk3-log:/var/lib/zookeeper/log
+
+  # ------------------------------------------------------------------ Kafka
   kafka1:
     <<: *broker-comun
     container_name: pedidos360-kafka1
@@ -152,13 +236,23 @@ services:
       KAFKA_CLUSTERS_0_NAME: pedidos360
       # Los tres: si kafka1 esta caido, la consola sigue funcionando por los otros.
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: pedidos360-kafka1:29092,pedidos360-kafka2:29092,pedidos360-kafka3:29092
-      KAFKA_CLUSTERS_0_ZOOKEEPER: pedidos360-zookeeper:2181
+      KAFKA_CLUSTERS_0_ZOOKEEPER: pedidos360-zookeeper1:2181,pedidos360-zookeeper2:2181,pedidos360-zookeeper3:2181
       DYNAMIC_CONFIG_ENABLED: "true"
     ports:
       - "8090:8080"
     networks:
       - pedidos360-net
     restart: unless-stopped
+
+# El "myid" de cada nodo vive en su volumen de datos. Sin volumenes con nombre,
+# recrear un contenedor lo dejaria sin identidad y el ensemble no se reformaria.
+volumes:
+  zk1-data:
+  zk1-log:
+  zk2-data:
+  zk2-log:
+  zk3-data:
+  zk3-log:
 
 networks:
   pedidos360-net:

@@ -28,7 +28,7 @@ desplegar en la nube.
 
 ```bash
 docker network create pedidos360-net
-docker compose -f infra/kafka/compose.yml up -d    # ZooKeeper + 3 brokers + Kafka UI
+docker compose -f infra/kafka/compose.yml up -d    # 3 ZooKeeper + 3 brokers + Kafka UI
 docker compose -f infra/mq/compose.yml   up -d     # clúster RabbitMQ de 2 nodos
 ./scripts/run-local.sh                             # los 8 microservicios
 cd frontend-pedidos360 && ng serve

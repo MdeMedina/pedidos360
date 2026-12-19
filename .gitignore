@@ -16,6 +16,12 @@ dist/
 # Secretos: el .env real NUNCA va al repositorio
 infra/apps/.env
 .env
+# Credenciales de la base de datos cloud (Neon). Solo se versiona el .example.
+infra/apps/.env.cloud
+*.env.cloud
+# La CLI de Neon escribe aqui la cadena de conexion con usuario y clave.
+.env.local
+.env.*.local
 
 # IDE / SO
 .idea/

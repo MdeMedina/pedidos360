@@ -1,0 +1,49 @@
+# ============================================================================
+# Perfil "cloud" de ms-pedidos360-audit
+#
+# La persistencia deja de ser H2 en memoria y pasa a PostgreSQL gestionado
+# (Neon). Se activa con  SPRING_PROFILES_ACTIVE=cloud  y no toca el perfil dev,
+# que sigue usando H2 para poder trabajar sin red.
+#
+# Las credenciales NO viven en el repositorio: se leen del entorno.
+#
+#   PEDIDOS360_DB_URL   jdbc:postgresql://<host>.neon.tech/<base>?sslmode=require
+#   PEDIDOS360_DB_USER  usuario de Neon
+#   PEDIDOS360_DB_PASS  contrasena de Neon
+#
+# Cada microservicio escribe en SU PROPIO esquema. Compartir una base no es
+# compartir una tabla: cada servicio sigue siendo dueno de sus datos, que es lo
+# que separa "microservicios con una base gestionada" de "una base compartida
+# con cuatro aplicaciones encima".
+# ============================================================================
+spring:
+  datasource:
+    url: ${PEDIDOS360_DB_URL}
+    driver-class-name: org.postgresql.Driver
+    username: ${PEDIDOS360_DB_USER}
+    password: ${PEDIDOS360_DB_PASS}
+    hikari:
+      # Neon corta las conexiones ociosas y el plan gratuito limita las
+      # simultaneas. Cuatro servicios con el pool por defecto (10 cada uno)
+      # agotarian la cuota antes de atender una sola peticion.
+      maximum-pool-size: ${PEDIDOS360_DB_POOL:5}
+      minimum-idle: 1
+      idle-timeout: 30000
+      max-lifetime: 300000
+      connection-timeout: 20000
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        default_schema: audit
+      # Sin esto Hibernate crea las tablas pero NO el esquema que las contiene,
+      # y el arranque falla con "schema does not exist".
+      jakarta:
+        persistence:
+          create-database-schemas: true
+  h2:
+    console:
+      enabled: false

@@ -6,6 +6,39 @@ se toca: los registros, scopes, App Roles y usuarios siguen siendo los mismos.
 **Tiempo:** ~70 min siguiendo esto al pie de la letra. La primera vez fueron 3 h
 porque fuimos descubriendo los errores; aquí ya están todos corregidos.
 
+## ⚠️ Antes de nada: ¿se reseteó o solo se detuvo?
+
+No es lo mismo y la diferencia son **70 minutos contra 10**. Entra a la consola
+de EC2 y mira **Instances**:
+
+| Lo que ves | Qué pasó | Qué hacer |
+|---|---|---|
+| Las 3 instancias siguen ahí, *stopped* | El lab solo se **detuvo** | **Ruta rápida**, abajo |
+| No hay instancias, o la lista está vacía | El lab se **reseteó** | La guía completa, desde A |
+
+### Ruta rápida (las instancias existen y están detenidas)
+
+1. Selecciona las tres → **Instance state → Start**.
+2. **Las IP privadas cambian.** Vuelve a anotar las de `ec2-mq` y `ec2-kafka`
+   (**G** y **H**). La pública de `ec2-apps` solo se mantiene si tiene IP
+   elástica asociada; si no, también cambió y hay que rehacer la integración
+   del gateway (paso D.2).
+3. Los contenedores **no arrancan solos** salvo que tengan `restart`. Entra por
+   SSH a cada una y levántalos:
+   ```bash
+   ssh -i ~/<clave>.pem ec2-user@<IP>
+   docker compose -f compose.yml up -d
+   ```
+4. En `ec2-kafka` hay que **repetir el `sed`** del paso C.2 con la IP privada
+   nueva, y en `ec2-apps` **actualizar el `.env`** con las G y H nuevas.
+5. Verifica con el paso C.4 y el D.6.
+
+> Lo que casi siempre se olvida: las IP privadas cambiaron, así que el `.env` de
+> `ec2-apps` apunta a máquinas que ya no existen. Los servicios arrancan igual
+> y fallan al conectar.
+
+---
+
 ## Valores que vienen de Azure (no cambian)
 
 | | |
@@ -172,6 +205,21 @@ grep ADVERTISED compose.yml                 # las tres con la IP privada
 docker network create pedidos360-net 2>/dev/null
 docker compose -f compose.yml up -d
 ```
+
+Este compose levanta **7 contenedores**: 3 nodos de ZooKeeper, 3 brokers y
+Kafka UI. Tarda más que antes en quedar sano, porque los brokers esperan a que
+el ensemble forme quórum.
+
+```bash
+docker compose -f compose.yml ps     # los 3 zookeeper y los 3 kafka en (healthy)
+
+# El ensemble: un lider y dos seguidores
+for n in 1 2 3; do docker exec pedidos360-zookeeper$n sh -c 'echo srvr | nc -w 2 localhost 2181' | grep Mode:; done
+```
+
+> Si algún ZooKeeper dice *"not currently serving requests"*, no entró al
+> quórum: casi siempre es memoria. Con 3 ZooKeeper + 3 brokers, `t3.medium`
+> (4 GB) es el mínimo; en `t3.small` los contenedores mueren con `OOMKilled`.
 
 > **El `sed` no es opcional.** Si el advertised listener queda en `localhost`,
 > los clientes conectan y fallan **después** del handshake, intentando hablar
@@ -370,6 +418,7 @@ El resto ya está puesto. `npm start` y entras en `http://localhost:4200`.
 | `path variables not present` | integración con `{proxy}` en ruta fija | integración aparte |
 | 500/503 del gateway | no alcanza la EC2 | security group del 8080 |
 | Contenedores `Exited (137)` | sin memoria | `t3.medium` |
+| ZooKeeper "not currently serving" | no formó quórum | revisa los 3 nodos y la memoria |
 | Kafka conecta y luego falla | advertised listener en `localhost` | el `sed` de C.2 |
 | `docker` pide sudo | sesión antigua | sal y vuelve a entrar por SSH |
 
@@ -381,8 +430,9 @@ B  □ 3 instancias con user data · .pedidos360-ready existe en las tres
    □ IP elástica en ec2-apps → F
    □ IP privadas anotadas → G, H
 C  □ ec2-mq (healthy) · consola 15672 accesible
+   □ ec2-kafka: 3 ZooKeeper en quorum (1 leader + 2 followers)
    □ ec2-kafka: los TRES brokers con advertised listener en IP privada · (healthy)
-   □ ec2-apps: .env completo · 7 contenedores (healthy)
+   □ ec2-apps: .env completo · 8 servicios (healthy)
    □ curl http://<F>:8080/api/orders → 401
 D  □ HTTP API, stage $default con auto-deploy → I
    □ 2 integraciones: /api/{proxy} y /actuator/health

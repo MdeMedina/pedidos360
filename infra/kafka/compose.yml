@@ -79,6 +79,10 @@ x-zk-env: &zk-env
   # La imagen de Confluent solo habilita el comando de cuatro letras "srvr".
   # "mntr" se anade para poder leer el estado del ensemble desde fuera.
   KAFKA_OPTS: "-Dzookeeper.4lw.commands.whitelist=srvr,ruok,stat,mntr,conf"
+  # Un nodo de este ensemble usa ~110 MB reales: guarda metadatos de brokers y
+  # particiones, no mensajes. El heap por defecto de la imagen es mucho mayor y
+  # en una maquina con tres brokers al lado esa reserva se echa en falta.
+  KAFKA_HEAP_OPTS: "-Xmx256m -Xms128m"
 
 x-broker-comun: &broker-comun
   image: confluentinc/cp-kafka:7.6.1
@@ -94,17 +98,34 @@ x-broker-comun: &broker-comun
     - pedidos360-net
   restart: unless-stopped
   healthcheck:
+    # kafka-topics arranca una JVM entera para responder. En una maquina
+    # cargada eso pasa de 10 s con facilidad, y el contenedor se marcaba
+    # "unhealthy" estando perfectamente vivo: un falso negativo que ademas
+    # detiene el arranque, porque start-all.sh se niega a seguir sin brokers
+    # sanos. 30 s cubren el arranque de la JVM sin dejar de detectar un broker
+    # de verdad caido.
     test: ["CMD-SHELL", "kafka-topics --bootstrap-server localhost:29092 --list || exit 1"]
-    interval: 10s
-    timeout: 10s
-    retries: 12
-    start_period: 45s
+    interval: 15s
+    timeout: 30s
+    retries: 10
+    start_period: 60s
 
 x-broker-env: &broker-env
   # Los tres nodos del ensemble, separados por coma. El cliente de ZooKeeper
   # recorre la lista hasta encontrar uno que responda: con un solo nodo aqui,
   # tener tres de nada serviria, porque el broker seguiria dependiendo de ese.
   KAFKA_ZOOKEEPER_CONNECT: pedidos360-zookeeper1:2181,pedidos360-zookeeper2:2181,pedidos360-zookeeper3:2181
+
+  # El valor de fabrica son 18 s, y en una maquina cargada —tres brokers, tres
+  # nodos de ZooKeeper y ocho microservicios en el mismo equipo— un paron de la
+  # JVM mas largo que eso caduca la sesion. Y una sesion caducada no es un
+  # reintento barato: el broker se da de baja, el controlador dimite y se
+  # reelige, eso consume CPU, y esa CPU provoca la siguiente caducidad. Es un
+  # bucle que se realimenta y deja los brokers girando al 300% sin trabajo real.
+  # 40 s dan margen al paron sin alargar de forma apreciable la deteccion de un
+  # broker realmente muerto.
+  KAFKA_ZOOKEEPER_SESSION_TIMEOUT_MS: 40000
+  KAFKA_ZOOKEEPER_CONNECTION_TIMEOUT_MS: 40000
 
   # Dos listeners sobre el mismo broker:
   #   INTERNAL -> lo usan los microservicios dentro de la red Docker

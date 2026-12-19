@@ -97,7 +97,11 @@ public class ResourceServerConfig {
     @Profile("!dev")
     JwtDecoder entraIdJwtDecoder(
             @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuerUri) {
+        return construirDecoderEntra(issuerUri);
+    }
 
+    /** La construccion, aparte del @Bean, para poder reutilizarla en el perfil demo. */
+    private JwtDecoder construirDecoderEntra(String issuerUri) {
         String jwkSetUri = properties.getJwkSetUri();
         NimbusJwtDecoder decoder = (jwkSetUri != null && !jwkSetUri.isBlank())
                 ? NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build()
@@ -119,8 +123,13 @@ public class ResourceServerConfig {
      * Nunca debe activarse en un entorno real.
      */
     @Bean
-    @Profile("dev")
+    @Profile("dev & !azure")
     JwtDecoder devJwtDecoder() {
+        return construirDecoderDev();
+    }
+
+    /** La construccion, aparte del @Bean, para poder reutilizarla en el perfil demo. */
+    private JwtDecoder construirDecoderDev() {
         SecretKeySpec key = new SecretKeySpec(
                 properties.getDevSecret().getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256");
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).build();
@@ -128,6 +137,54 @@ public class ResourceServerConfig {
                 JwtValidators.createDefaultWithIssuer(properties.getDevIssuer()),
                 new AudienceValidator(properties.getAudiences())));
         return decoder;
+    }
+
+    /**
+     * Perfil "dev,azure": acepta LOS DOS tipos de token a la vez.
+     *
+     * Existe por una limitacion real de la defensa. Demostrar el login contra el
+     * IDaaS exige el perfil azure, pero entonces el rol sale del App Role que el
+     * tenant tenga asignado a esa cuenta: con una sola cuenta de Duoc se entra
+     * siempre con el mismo rol y no hay forma de ensenar que a un Cliente se le
+     * ocultan Reporteria, Colas y Topicos. Los perfiles eran mutuamente
+     * excluyentes, asi que habia que reiniciar el backend a mitad de la
+     * presentacion para cambiar de uno a otro.
+     *
+     * El enrutado va por el claim "iss" LEIDO SIN VERIFICAR, y eso es seguro:
+     * solo elige QUIEN valida. El decodificador escogido comprueba despues firma,
+     * emisor, expiracion y audiencia por su cuenta, asi que un token con un iss
+     * falsificado no gana nada: lo rechaza el validador al que se le envia.
+     *
+     * Con el perfil azure A SECAS este bean no existe y los tokens de demo no se
+     * aceptan en ningun caso. Esa es la configuracion de un entorno publicado.
+     */
+    @Bean
+    @Profile("dev & azure")
+    JwtDecoder demoJwtDecoder(
+            @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuerUri) {
+
+        JwtDecoder entra = construirDecoderEntra(issuerUri);
+        JwtDecoder demo = construirDecoderDev();
+        String emisorDemo = properties.getDevIssuer();
+
+        return token -> {
+            String emisor = emisorSinVerificar(token);
+            return emisorDemo.equals(emisor) ? demo.decode(token) : entra.decode(token);
+        };
+    }
+
+    /**
+     * Lee el claim "iss" sin comprobar la firma. Solo sirve para decidir a que
+     * decodificador se manda el token; la verificacion real la hace ese.
+     */
+    private static String emisorSinVerificar(String token) {
+        try {
+            return com.nimbusds.jwt.JWTParser.parse(token).getJWTClaimsSet().getIssuer();
+        } catch (java.text.ParseException e) {
+            // Un token que ni siquiera se parsea no es de demo: que lo rechace
+            // el decodificador de Entra, que da un error mas util.
+            return null;
+        }
     }
 
     /**

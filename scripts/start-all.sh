@@ -140,9 +140,13 @@ fi
 # El resto de valores (issuer, audiencias, JWKS) ya traen el valor correcto por
 # defecto en los application.yml, asi que no hay nada mas que exportar.
 if [ "$ENTRA" = "si" ]; then
-  export SPRING_PROFILES_ACTIVE="azure"
+  # Los DOS perfiles. azure trae el decodificador de Entra ID; dev mantiene vivo
+  # /dev/token y el selector de rol. Con los dos, el backend enruta cada token a
+  # su validador segun el emisor, asi que se puede hacer el login real Y cambiar
+  # de rol sin reiniciar nada a mitad de la defensa.
+  export SPRING_PROFILES_ACTIVE="dev,azure"
   export PEDIDOS360_CORS_ENABLED=true
-  ok "Perfil azure: login real contra Entra ID · CORS servido por la app"
+  ok "Perfiles dev,azure: login real de Entra ID + roles de demo, a la vez"
 fi
 
 paso "Compilando y arrancando los 8 microservicios (mensajeria activada)"

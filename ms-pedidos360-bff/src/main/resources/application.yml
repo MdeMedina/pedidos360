@@ -87,3 +87,26 @@ pedidos360:
       - /v3/api-docs/**
       - /swagger-ui/**
       - /swagger-ui.html
+
+---
+# Perfil combinado "dev,azure": la defensa.
+#
+# El bloque de azure quita /dev/** de las rutas publicas, que es lo correcto en
+# un entorno publicado. Pero las listas de YAML se REEMPLAZAN entre documentos,
+# no se fusionan, asi que al activar los dos perfiles esa lista ganaba y
+# /dev/token respondia 401: no habia forma de cambiar de rol en la demo.
+#
+# Este documento va el ultimo, de modo que su lista es la que queda.
+spring:
+  config:
+    activate:
+      on-profile: dev & azure
+pedidos360:
+  security:
+    public-paths:
+      - /actuator/health/**
+      - /actuator/info
+      - /v3/api-docs/**
+      - /swagger-ui/**
+      - /swagger-ui.html
+      - /dev/**

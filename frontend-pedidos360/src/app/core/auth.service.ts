@@ -242,17 +242,33 @@ export class AuthService {
   }
 
   logout(): void {
-    this._me.set(null);
     sessionStorage.removeItem(DEV_TOKEN_KEY);
+
     if (msalEnabled && this.msal) {
       // logoutRedirect cierra la sesion tambien en Entra ID. Borrar solo la cache
       // local dejaria al usuario "deslogueado" pero con sesion viva en Microsoft:
       // el siguiente login entraria solo, sin pedir credenciales.
+      //
+      // El account es OBLIGATORIO. Sin el, MSAL no adjunta el id_token_hint y
+      // Entra ID no sabe QUE sesion cerrar: en vez de cerrarla muestra
+      // "Pick an account - which account do you want to sign out of?" y se
+      // queda ahi. La sesion sigue viva, asi que al recargar el usuario vuelve
+      // a entrar solo, sin credenciales.
+      const account = this.msal.instance.getActiveAccount() ?? undefined;
+
+      // _me NO se limpia aqui. Hacerlo dispara los guards, y el router alcanza
+      // a pintar otra vista en el instante que va desde esta linea hasta que el
+      // navegador sigue la redireccion a Microsoft: ese es el parpadeo de la
+      // lista de pedidos al cerrar sesion. logoutRedirect ya vacia la cache de
+      // MSAL por su cuenta, y al volver la app arranca de cero.
       this.msal.logoutRedirect({
+        account,
         postLogoutRedirectUri: environment.msal.postLogoutRedirectUri,
       });
       return;
     }
+
+    this._me.set(null);
     this.router.navigate(['/login']);
   }
 }

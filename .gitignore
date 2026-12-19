@@ -32,3 +32,6 @@ infra/apps/.env.cloud
 # Paquete de despliegue
 dist-ec2/
 .neon
+
+# Paquete de entrega (se regenera con git archive)
+ENTREGA-*/

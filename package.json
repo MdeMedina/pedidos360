@@ -1,0 +1,20 @@
+{
+  "name": "pedidos360",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Caso 0 Pedidos360 — DSY1107 Desarrollo Cloud Native I. Atajos para levantar el stack local completo: brokers, microservicios y frontend.",
+  "scripts": {
+    "start": "bash scripts/start-all.sh",
+    "start:cloud": "bash scripts/start-all.sh --cloud",
+    "build": "mvn -q install -DskipTests && npm --prefix frontend-pedidos360 run build",
+    "stop": "bash scripts/stop-all.sh",
+    "reset": "bash scripts/stop-all.sh --volumes",
+    "restart": "npm stop && npm start",
+    "brokers": "docker compose -f infra/kafka/compose.yml up -d && docker compose -f infra/mq/compose.yml up -d",
+    "services": "bash scripts/run-local.sh",
+    "front": "NG_CLI_ANALYTICS=false npm --prefix frontend-pedidos360 start",
+    "smoke": "bash scripts/smoke-test.sh",
+    "logs": "tail -f .logs/bff.log .logs/orders.log .logs/report.log .logs/audit.log",
+    "estado": "docker ps --filter name=pedidos360 --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'"
+  }
+}

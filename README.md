@@ -243,6 +243,42 @@ Base: `/api/kafkaadmin` · todos los endpoints exigen rol **Admin**.
 
 La topología del Caso 0 está protegida: borrar `orders.events` responde **409**.
 
+## Base de datos cloud (PostgreSQL gestionado en Neon)
+
+Por defecto los servicios usan **H2 en memoria**, para poder trabajar sin red.
+El perfil `cloud` manda la persistencia a **PostgreSQL gestionado en Neon**.
+
+```bash
+cp infra/apps/.env.cloud.example infra/apps/.env.cloud   # pon ahi la cadena de Neon
+npm run start:cloud
+```
+
+Los perfiles de Spring **se suman, no se reemplazan**. El script encadena
+`${SPRING_PROFILES_ACTIVE:-dev},cloud`: el perfil `cloud` solo cambia el
+datasource y el base sigue aportando el resto. Con `cloud` a secas se expulsa a
+`dev`, y con el se van el decodificador JWT `@Profile("dev")` y el `issuer-uri`,
+que solo existe bajo el perfil `azure`; el servicio entonces ni arranca.
+
+**Cada microservicio es dueño de su esquema.** Compartir una base no es
+compartir una tabla:
+
+| Esquema | Tablas |
+|---|---|
+| `orders` | `orders`, `order_items` |
+| `catalog` | `products` |
+| `report` | `order_projection`, `product_sales` |
+| `audit` | `audit_events` |
+
+Se usa el endpoint **directo** de Neon, no el *pooled*: Hikari ya hace pooling
+por su cuenta, y el *pooled* es PgBouncer en modo transaccional, que rompe los
+prepared statements de Hibernate. El pool se limita a 5 conexiones por servicio
+—son cuatro servicios— para no agotar la cuota.
+
+Las credenciales **no van al repositorio**: `infra/apps/.env.cloud` y
+`.env.local` estan en `.gitignore`; solo se versiona el `.example`.
+
+---
+
 ## Clúster: ensemble de tres ZooKeeper y tres brokers
 
 [`infra/kafka/compose.yml`](infra/kafka/compose.yml) levanta un **ensemble de
@@ -343,7 +379,8 @@ pedidos360/
 | Backend | Spring Boot 3.5, Java 21, Spring Security OAuth2 Resource Server |
 | Documentación de APIs | springdoc-openapi (Swagger UI por servicio) |
 | Persistencia | JPA + H2 en memoria |
-| Mensajería | RabbitMQ con DLQ · Kafka + ZooKeeper con DLT |
+| Mensajería | RabbitMQ con DLQ · Kafka + ensemble de 3 ZooKeeper con DLT |
+| Persistencia | H2 en memoria (dev) · PostgreSQL gestionado en Neon (perfil `cloud`) |
 | Despliegue | Docker multi-stage + Docker Compose |
 
 # Limitaciones conocidas

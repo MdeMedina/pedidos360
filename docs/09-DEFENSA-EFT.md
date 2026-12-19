@@ -9,10 +9,10 @@ Todo lo que aparece aquí se probó y funcionó; no hay ningún paso a ciegas.
 |---|---|
 | La aplicación | http://localhost:4200 |
 | API Gateway (AWS) | https://qvz55cb46b.execute-api.us-east-1.amazonaws.com |
-| Consola de RabbitMQ | http://13.219.221.239:15672 · **pedidos360 / pedidos360** |
-| Consola de Kafka | http://3.84.206.88:8090 |
-| Entrar a ec2-kafka | `ssh -i ~/pedidos360-key.pem ec2-user@3.84.206.88` |
-| Entrar a ec2-mq | `ssh -i ~/pedidos360-key.pem ec2-user@13.219.221.239` |
+| Consola de RabbitMQ | http://100.54.25.167:15672 · **pedidos360 / pedidos360** |
+| Consola de Kafka | http://18.209.63.131:8090 |
+| Entrar a ec2-kafka | `ssh -i ~/pedidos360-key.pem ec2-user@18.209.63.131` |
+| Entrar a ec2-mq | `ssh -i ~/pedidos360-key.pem ec2-user@100.54.25.167` |
 
 El front corre en tu máquina y el backend entero en AWS. **No es un atajo:**
 Entra ID solo acepta `localhost` como redirect URI de una SPA, así que esa es
@@ -50,7 +50,7 @@ Comprueba estas cuatro cosas y no sigas hasta que las cuatro pasen:
 curl -s -o /dev/null -w "gateway  %{http_code}\n" https://qvz55cb46b.execute-api.us-east-1.amazonaws.com/actuator/health
 curl -s -o /dev/null -w "sin token %{http_code}\n" https://qvz55cb46b.execute-api.us-east-1.amazonaws.com/api/orders
 curl -s -o /dev/null -w "front    %{http_code}\n" http://localhost:4200
-curl -s -o /dev/null -w "rabbit   %{http_code}\n" http://13.219.221.239:15672
+curl -s -o /dev/null -w "rabbit   %{http_code}\n" http://100.54.25.167:15672
 ```
 
 Esperado: **200 · 401 · 200 · 200 · 200**. El 401 no es un error: es el gateway
@@ -146,7 +146,7 @@ sin pagar cuatro bases."*
 ## El clúster (indicador 6 · 8%)
 
 ```bash
-ssh -i ~/pedidos360-key.pem ec2-user@13.219.221.239
+ssh -i ~/pedidos360-key.pem ec2-user@100.54.25.167
 docker exec pedidos360-rabbit1 rabbitmqctl cluster_status | grep -A4 "Running Nodes"
 ```
 
@@ -155,7 +155,7 @@ Salen **rabbit@rabbit1** y **rabbit@rabbit2**.
 ## Los microservicios hablando por colas (indicador 7 · 12%)
 
 Es el segundo indicador más pesado. Abre la consola en
-`http://13.219.221.239:15672` (**pedidos360 / pedidos360**) → pestaña **Queues**.
+`http://100.54.25.167:15672` (**pedidos360 / pedidos360**) → pestaña **Queues**.
 
 Seis colas, cada una con **1 consumidor**:
 
@@ -182,7 +182,7 @@ esto, un mensaje envenenado para el consumidor entero."*
 
 ## La consola de administración (indicador 9 · 6%)
 
-`http://13.219.221.239:15672` · usuario **pedidos360**, clave **pedidos360**.
+`http://100.54.25.167:15672` · usuario **pedidos360**, clave **pedidos360**.
 
 > No es admin/admin. Son las credenciales de `RABBITMQ_DEFAULT_USER` del
 > compose, las mismas que usan los microservicios para conectarse.
@@ -212,7 +212,7 @@ abriste una consola ajena.
 ## El ensemble de tres nodos (indicador 10 · 15%)
 
 ```bash
-ssh -i ~/pedidos360-key.pem ec2-user@3.84.206.88
+ssh -i ~/pedidos360-key.pem ec2-user@18.209.63.131
 for n in 1 2 3; do
   printf "zookeeper$n  "
   docker exec pedidos360-zookeeper$n bash -c "echo srvr | nc localhost 2181" | grep Mode
@@ -306,7 +306,7 @@ offsets. Reportería y auditoría procesan cada evento sin estorbarse."*
 
 ## La consola de Kafka (indicador 12 · 5%)
 
-`http://3.84.206.88:8090` · sin contraseña.
+`http://18.209.63.131:8090` · sin contraseña.
 
 Verificado hoy: el clúster aparece como **online**, con **3 brokers** y
 **62 particiones en línea**.
@@ -332,7 +332,8 @@ evento aparece ahí mismo.
 
 | Síntoma | Qué es | Qué haces |
 |---|---|---|
-| El gateway no responde | El lab se reinició | `bash scripts/aws-gateway.sh`, pega la URL nueva en `environment.ts` |
+| **Las consolas no cargan, o 503 en Colas/Tópicos** | El lab se detuvo y volvió: cambiaron las IP públicas y quizá la tuya | `bash scripts/aws-reconectar.sh` |
+| El gateway no responde | El lab se reseteó de verdad | `bash scripts/aws-gateway.sh`, pega la URL nueva en `environment.ts` |
 | `ExpiredToken` en cualquier `aws` | Credenciales caducadas | Pega las nuevas en `~/.aws/credentials` |
 | El login no vuelve a la app | Sesión rara en Microsoft | Ventana de incógnito |
 | Un contenedor caído en AWS | Se quedó sin levantar | `docker compose --env-file .env up -d` en esa instancia |
